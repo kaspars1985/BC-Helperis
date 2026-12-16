@@ -7,13 +7,36 @@
   if (window.__bcBridgeInjected) return;
   window.__bcBridgeInjected = true;
 
+  const {
+    cleanArticleCode,
+    parseArtikulsFromText,
+    isAbs23mmItem,
+    detectStepFromCodeAndName,
+    formatRowsForBC: sharedFormatRowsForBC,
+    mergeBufferItem,
+    expandAndMergeItem,
+    normalizeHotItem,
+    normalizeHotSet,
+    normalizeHotState,
+    packHotSyncData,
+    unpackHotSyncData,
+    reconcileHotStorage,
+    serializeHotExport,
+    parseHotImport,
+    mergeHotStates,
+    cleanBCTabTitle,
+    isNewerVersion,
+    escapeHtml
+  } = window.BCShared;
+
   // --------------------------------------------------------------------------
   // Application Constants & State
   // --------------------------------------------------------------------------
   const GITHUB_REPO = "kaspars1985/BC-Helperis";
-  const CURRENT_VERSION = (chrome.runtime && chrome.runtime.getManifest) ? chrome.runtime.getManifest().version : "1.4.0";
+  const CURRENT_VERSION = (chrome.runtime && chrome.runtime.getManifest) ? chrome.runtime.getManifest().version : "2.0.0";
 
   const VERSION_CHANGELOG = {
+    "2.0.0": "Jaunas sānu cilnes Tandembox, Merivobox, Legrabox gatavo atvilktņu konfiguratoram (801 eamf.lv verificēti komplekti + ORGA-LINE ar 65/70 kg vadotņu pārslēgu un automātisku izvēršanu BC sastāvdaļās) un Karstie artikuli ar pielāgotiem komplektiem, sinhronizāciju un JSON eksportu/importu.",
     "1.4.0": "100% uzticama soļu noteikšana tieši no eamf.lv kartītes elementiem (.qty-tooltip-step-value un lauka vērtība); automātisks 2-daļu un 3-daļu slīpais pogu izkārtojums akriliem, LKSP, MDF un visām kataloga precēm.",
     "1.3.4": "Pievienots 0,25 solis MDF, HDF, finierētam MDF (87.77) un finierētām kokskaidu plātnēm (87.73), kā arī 0,5 solis Shinnoki plātnēm (87.S1).",
     "1.3.3": "Slīpi dalījumi (/) ar 2px atstarpi plātņu precēm un Enter taustiņa pārtveršana daudzuma laukos, lai prece tiktu pievienota BC helperim, nevis veikala grozam.",
@@ -36,7 +59,57 @@
       lastTargetTabId: null
     },
     drawerOpen: false,
-    modalOpen: false
+    modalOpen: false,
+    activeTab: null, // null | "tandembox" | "merivobox" | "legrabox" | "hot"
+    configurator: {
+      tandembox: {
+        seriesId: "antaro",
+        typeId: "tb_m_std",
+        colorCode: "84",
+        depth: 500,
+        heavyLoad: false,
+        qty: 1,
+        search: "",
+        section: "drawers",
+        orgaGroup: "all",
+        orgaQty: {}
+      },
+      merivobox: {
+        seriesId: "merivobox",
+        typeId: "mv_m_std",
+        colorCode: "30",
+        depth: 500,
+        heavyLoad: false,
+        qty: 1,
+        search: ""
+      },
+      legrabox: {
+        seriesId: "standard",
+        typeId: "lb_m_std",
+        colorCode: "02",
+        depth: 500,
+        heavyLoad: false,
+        qty: 1,
+        search: ""
+      }
+    },
+    hot: {
+      schemaVersion: 1,
+      updatedAt: new Date(0).toISOString(),
+      items: [],
+      sets: []
+    },
+    hotUI: {
+      search: "",
+      category: "Visi",
+      showItemForm: false,
+      editingItemId: null,
+      showSetForm: false,
+      editingSetId: null,
+      setDraft: null,
+      showImportPanel: false,
+      importText: ""
+    }
   };
 
   // --------------------------------------------------------------------------
@@ -66,14 +139,74 @@
       if (data.bc_settings) {
         state.settings = { ...state.settings, ...data.bc_settings };
       }
+      await loadHotStorage();
       updateWidgetBadge();
     } catch (e) {
       console.warn("[BC Bridge] Storage ielādes kļūda:", e);
     }
   }
 
+  async function loadHotStorage() {
+    try {
+      const [localRes, syncRes] = await Promise.all([
+        chrome.storage.local.get(["bc_hot_backup"]).catch(() => ({})),
+        chrome.storage && chrome.storage.sync
+          ? chrome.storage.sync.get(null).catch(() => ({}))
+          : Promise.resolve({})
+      ]);
+      const syncState = unpackHotSyncData(syncRes);
+      const localState = localRes && localRes.bc_hot_backup ? localRes.bc_hot_backup : null;
+      state.hot = reconcileHotStorage(syncState, localState);
+    } catch (e) {
+      console.warn("[BC Bridge] Karsto artikulu ielādes kļūda:", e);
+    }
+  }
+
+  async function saveHotStorage(nextState) {
+    if (!isExtensionContextValid()) {
+      showToast("Paplašinājums tika atjaunināts — lūdzu, atsvaidziniet lapu (F5).", "warn");
+      return false;
+    }
+
+    const stamped = normalizeHotState(
+      {
+        schemaVersion: 1,
+        updatedAt: new Date().toISOString(),
+        items: nextState.items || [],
+        sets: nextState.sets || []
+      },
+      { ensureId: true, ensureCreatedAt: true }
+    );
+    state.hot = stamped;
+
+    try {
+      await chrome.storage.local.set({ bc_hot_backup: stamped });
+    } catch (e) {
+      console.error("[BC Bridge] Kļūda saglabājot karsto artikulu lokālo kopiju:", e);
+    }
+
+    if (chrome.storage && chrome.storage.sync) {
+      try {
+        const packed = packHotSyncData(stamped);
+        const existingSync = await chrome.storage.sync.get(null);
+        const staleKeys = Object.keys(existingSync || {}).filter(
+          (k) => k.startsWith("bc_hot_sync_") && !Object.prototype.hasOwnProperty.call(packed, k)
+        );
+        await chrome.storage.sync.set(packed);
+        if (staleKeys.length > 0) {
+          await chrome.storage.sync.remove(staleKeys);
+        }
+      } catch (e) {
+        console.warn("[BC Bridge] Chrome Sync kļūda:", e);
+        showToast("Saglabāts lokāli, bet Chrome Sync neizdevās (kvota vai bezsaiste).", "warn");
+      }
+    }
+
+    return true;
+  }
+
   function setupStorageListener() {
-    chrome.storage.onChanged.addListener((changes, area) => {
+    chrome.storage.onChanged.addListener(async (changes, area) => {
       if (area === "local") {
         if (changes.bc_buffer) {
           state.buffer = changes.bc_buffer.newValue || [];
@@ -83,16 +216,65 @@
         if (changes.bc_settings) {
           state.settings = { ...state.settings, ...changes.bc_settings.newValue };
         }
+        if (changes.bc_hot_backup && changes.bc_hot_backup.newValue) {
+          const incoming = changes.bc_hot_backup.newValue;
+          const curTs = Date.parse(state.hot.updatedAt) || 0;
+          if (
+            incoming &&
+            typeof incoming.updatedAt === "string" &&
+            !Number.isNaN(Date.parse(incoming.updatedAt)) &&
+            Array.isArray(incoming.items) &&
+            Array.isArray(incoming.sets) &&
+            Date.parse(incoming.updatedAt) > curTs
+          ) {
+            state.hot = incoming;
+            if (state.drawerOpen) {
+              renderDrawerList();
+              if (state.activeTab === "hot") renderSubDrawer();
+            }
+          }
+        }
+      } else if (area === "sync") {
+        const hasHotKey = Object.keys(changes || {}).some((k) => k.startsWith("bc_hot_sync_"));
+        if (hasHotKey && chrome.storage && chrome.storage.sync) {
+          try {
+            const fullSync = await chrome.storage.sync.get(null);
+            const incoming = unpackHotSyncData(fullSync);
+            const curTs = Date.parse(state.hot.updatedAt) || 0;
+            if (incoming && Date.parse(incoming.updatedAt) > curTs) {
+              state.hot = incoming;
+              if (state.drawerOpen) {
+                renderDrawerList();
+                if (state.activeTab === "hot") renderSubDrawer();
+              }
+            }
+          } catch (e) {
+            console.warn("[BC Bridge] Sync izmaiņu lasīšanas kļūda:", e);
+          }
+        }
       }
     });
   }
 
+  function isExtensionContextValid() {
+    return !!(typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id);
+  }
+
   async function saveBuffer() {
+    updateWidgetBadge();
+    if (!isExtensionContextValid()) {
+      showToast("Paplašinājums tika atjaunināts — lūdzu, atsvaidziniet lapu (F5).", "warn");
+      return false;
+    }
     try {
       await chrome.storage.local.set({ bc_buffer: state.buffer });
-      updateWidgetBadge();
+      return true;
     } catch (e) {
       console.error("[BC Bridge] Kļūda saglabājot buferi:", e);
+      if (String(e?.message || e).includes("invalidated")) {
+        showToast("Paplašinājums tika atjaunināts — lūdzu, atsvaidziniet lapu (F5).", "warn");
+      }
+      return false;
     }
   }
 
@@ -110,16 +292,18 @@
   // Article regex patterns for furniture hardware (Blum, Hafele, AMF etc.)
   const ARTICLE_REGEX = /\b([A-Z0-9]{1,4}\.[0-9A-Z\.]+|[0-9]{3}\.[0-9]{2}\.[0-9]{3}|[A-Z]{1,3}\d{4,8}|K\.\d{3}\.\d{3}\.\d)\b/i;
 
-  function scanAndInjectButtons() {
+  function scanAndInjectButtons(targetCards = null, includeAutocomplete = true) {
     // 1. Scan Product Cards in Lists/Grids (PLP)
     // Only target top-level cards to prevent multiple nested injections
-    const productCards = document.querySelectorAll(
-      "li.product-item, .products-grid .product-item, .products-list .product-item"
-    );
-
-    const cardsToProcess = productCards.length > 0 
-      ? productCards 
-      : document.querySelectorAll(".product-item-info");
+    let cardsToProcess = targetCards;
+    if (!cardsToProcess) {
+      const productCards = document.querySelectorAll(
+        "li.product-item, .products-grid .product-item, .products-list .product-item"
+      );
+      cardsToProcess = productCards.length > 0
+        ? productCards
+        : document.querySelectorAll(".product-item-info");
+    }
 
     cardsToProcess.forEach((card) => {
       // DEDUPLICATION: Remove any duplicate buttons if previously injected
@@ -168,7 +352,9 @@
     }
 
     // 3. Scan Search Autocomplete Popup (Amasty Xsearch / Quicksearch)
-    scanSearchAutocomplete();
+    if (includeAutocomplete) {
+      scanSearchAutocomplete();
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -180,13 +366,7 @@
 
     const cleanCode = (code || "").trim();
     const cleanName = (name || "").trim();
-
-    // Check if item is ABS 23mm edging (sold in 5 meter increments)
-    const isAbs23mm =
-      /(?:\.08\.23|\.0,8\.23|\.0\.8\.23|\.2\.23|\.1\.23|\.1\.5\.23|\.1,5\.23)$/i.test(cleanCode) ||
-      /(?:74|74P|94)\..*?\.(?:08|0\.8|0,8|1|1\.5|1,5|2)\.23$/i.test(cleanCode) ||
-      (cleanCode.endsWith(".23") && /^(?:74|74P|94)\./i.test(cleanCode)) ||
-      (/\bABS\b/i.test(cleanName) && /(?:0[,\.]8|1|1[,\.]5|2)[\s\/\*x]+23\s*mm/i.test(cleanName));
+    const isAbs23mm = isAbs23mmItem(cleanCode, cleanName);
 
     let detectedFromDOM = false;
 
@@ -196,8 +376,8 @@
       const stepValEl = container.querySelector(
         ".qty-tooltip-step-value, [class*='qty-tooltip-step-value']"
       );
-      if (stepValEl && stepValEl.innerText) {
-        const val = parseFloat(stepValEl.innerText.replace(",", ".").trim());
+      if (stepValEl && stepValEl.textContent) {
+        const val = parseFloat(stepValEl.textContent.replace(",", ".").trim());
         if (!isNaN(val) && val > 0) {
           step = val;
           detectedFromDOM = true;
@@ -209,8 +389,8 @@
         const tooltipEl = container.querySelector(
           "#qty-tooltip, [id^='qty-tooltip'], .product.pricing.tooltip, [class*='qty-tooltip']"
         );
-        if (tooltipEl && tooltipEl.innerText) {
-          const match = tooltipEl.innerText.match(/soli\s*([0-9]+(?:[\.,][0-9]+)?)/i);
+        if (tooltipEl && tooltipEl.textContent) {
+          const match = tooltipEl.textContent.match(/soli\s*([0-9]+(?:[\.,][0-9]+)?)/i);
           if (match) {
             const val = parseFloat(match[1].replace(",", "."));
             if (!isNaN(val) && val > 0) {
@@ -284,26 +464,13 @@
 
     // 2. FALLBACK: When container is null (e.g. search autocomplete dropdown or context menu)
     if (!detectedFromDOM) {
-      if (isAbs23mm) {
-        step = 5;
-        unit = "m";
-      } else if (
-        /^76\./i.test(cleanCode) ||
-        /^79\./i.test(cleanCode) ||
-        /\b(?:galda\s*virsm|sienas\s*panel)/i.test(cleanName)
-      ) {
-        step = 0.5;
-        unit = "gab.";
-      } else if (
-        /^73\./i.test(cleanCode) ||
-        /\blksp\b/i.test(cleanName)
-      ) {
-        step = 0.25;
-        unit = "gab.";
-      }
+      const fallback = detectStepFromCodeAndName(cleanCode, cleanName);
+      step = fallback.step;
+      unit = fallback.unit;
+    } else {
+      unit = (step === 5 || isAbs23mm) ? "m" : "gab.";
     }
 
-    unit = (step === 5 || isAbs23mm) ? "m" : "gab.";
     return { qty: step, step, unit };
   }
 
@@ -314,11 +481,11 @@
       "#search_autocomplete, .search-autocomplete, .amsearch-autocomplete, [class*='amsearch-autocomplete'], [class*='xsearch-autocomplete'], .amsearch-products"
     );
 
-    const searchItems = [];
+    const searchItems = new Set();
     if (popupContainers.length > 0) {
       popupContainers.forEach((popup) => {
         popup.querySelectorAll(".product-item-details, .product-item, .item").forEach((el) => {
-          if (!searchItems.includes(el)) searchItems.push(el);
+          searchItems.add(el);
         });
       });
     }
@@ -326,7 +493,7 @@
     // Also match any element explicitly containing the search popup wrapper
     document.querySelectorAll(".amsearch-wrapper-inner").forEach((inner) => {
       const details = inner.closest(".product-item-details, .product-item, .item") || inner;
-      if (!searchItems.includes(details)) searchItems.push(details);
+      searchItems.add(details);
     });
 
     searchItems.forEach((container) => {
@@ -339,18 +506,18 @@
       // Deduplication: skip if a helper button already exists in this item
       if (container.querySelector(".bc-bridge-btn-add, .bc-bridge-btn-choose-variant")) return;
 
-      const rawCode = (skuLink.getAttribute("title") || skuLink.innerText || "").trim();
+      const rawCode = (skuLink.getAttribute("title") || skuLink.textContent || "").trim();
       const code = cleanArticleCode(rawCode);
       if (!code) return;
 
       // Find Name & Product Link
       const nameEl = container.querySelector(".product-item-link, a[class*='product-item-link']");
-      const name = nameEl ? (nameEl.getAttribute("title") || nameEl.innerText || "").trim() : "";
+      const name = nameEl ? (nameEl.getAttribute("title") || nameEl.textContent || "").trim() : "";
       const productUrl = nameEl ? (nameEl.getAttribute("href") || skuLink.getAttribute("href") || "#") : "#";
 
       // Find Price
       const priceEl = container.querySelector(".price-box .price, .price");
-      const price = priceEl ? priceEl.innerText.trim() : "";
+      const price = priceEl ? priceEl.textContent.trim() : "";
 
       // Target wrapper: inside .amsearch-wrapper-inner if available, or container
       const wrapper = container.querySelector(".amsearch-wrapper-inner") || container;
@@ -403,32 +570,33 @@
     // Title / Name
     const linkEl = card.querySelector(".product-item-link, a[class*='title'], h2 a, h3 a");
     if (linkEl) {
-      name = linkEl.innerText.trim();
+      name = linkEl.textContent.trim();
     }
 
     // 1. Highest priority: Specific SKU elements (updated by swatch renderer or default)
     const skuEl = card.querySelector(".product-item-sku, .sku .value, [itemprop='sku'], .sku");
-    if (skuEl && skuEl.innerText.trim()) {
-      code = cleanArticleCode(skuEl.innerText);
+    if (skuEl && skuEl.textContent.trim()) {
+      code = cleanArticleCode(skuEl.textContent);
     }
+
+    const cardText = !code ? (card.textContent || "") : "";
 
     // 2. Second priority: Parse from visible Artikuls text with safe boundaries
     if (!code) {
-      code = parseArtikulsFromText(card.innerText || "");
+      code = parseArtikulsFromText(cardText);
     }
 
     // 3. Third priority: Form data-product-sku attribute
     if (!code) {
       const dataSkuEl = card.querySelector("[data-product-sku]");
       if (dataSkuEl) {
-        code = cleanArticleCode(dataSkuEl.getAttribute("data-product-sku") || dataSkuEl.innerText);
+        code = cleanArticleCode(dataSkuEl.getAttribute("data-product-sku") || dataSkuEl.textContent);
       }
     }
 
     // 4. Fourth priority: Furniture article regex pattern
     if (!code) {
-      const allText = card.innerText || "";
-      const match = allText.match(ARTICLE_REGEX);
+      const match = cardText.match(ARTICLE_REGEX);
       if (match) {
         code = match[1];
       }
@@ -437,7 +605,7 @@
     // Price
     const priceEl = card.querySelector(".price-box .price, .price");
     if (priceEl) {
-      price = priceEl.innerText.trim();
+      price = priceEl.textContent.trim();
     }
 
     return { code: cleanArticleCode(code), name, price };
@@ -452,18 +620,20 @@
     const titleEl = container.querySelector(".page-title span, [data-ui-id='page-title-wrapper'], h1") ||
                     document.querySelector(".page-title span, [data-ui-id='page-title-wrapper'], h1");
     if (titleEl) {
-      name = titleEl.innerText.trim();
+      name = titleEl.textContent.trim();
     }
 
     // 1. Highest priority: Authoritative SKU element (where Magento writes the active swatch SKU)
     const skuEl = container.querySelector(".sku .value, [itemprop='sku'], .product.attribute.sku .value, .product-item-sku");
-    if (skuEl && skuEl.innerText.trim()) {
-      code = cleanArticleCode(skuEl.innerText);
+    if (skuEl && skuEl.textContent.trim()) {
+      code = cleanArticleCode(skuEl.textContent);
     }
+
+    const containerText = !code ? (container.textContent || "") : "";
 
     // 2. Second priority: Parse from visible text with safe boundaries
     if (!code) {
-      code = parseArtikulsFromText(container.innerText || "");
+      code = parseArtikulsFromText(containerText);
     }
 
     // 3. Third priority: Form data-product-sku attribute
@@ -476,40 +646,15 @@
 
     // 4. Fourth priority: Furniture article regex
     if (!code) {
-      const allText = container.innerText || "";
-      const match = allText.match(ARTICLE_REGEX);
+      const match = containerText.match(ARTICLE_REGEX);
       if (match) code = match[1];
     }
 
     // Price
     const priceEl = container.querySelector(".price-box .price, .final-price .price");
-    if (priceEl) price = priceEl.innerText.trim();
+    if (priceEl) price = priceEl.textContent.trim();
 
     return { code: cleanArticleCode(code), name, price };
-  }
-
-  function cleanArticleCode(code) {
-    if (!code) return "";
-    return code
-      .replace(/\u00a0/g, " ")
-      .replace(/^(artikuls|kods|sku)[:\s]*/i, "")
-      .replace(/[\r\n\t]+/g, " ")
-      .replace(/[,;]+$/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
-  }
-
-  function parseArtikulsFromText(text) {
-    if (!text) return "";
-    const lineMatch = text.match(/(?:artikuls|kods|sku)[:\s]+([^\r\n<]+)/i);
-    if (!lineMatch) return "";
-    let raw = lineMatch[1].trim();
-    raw = raw.split(/\b(?:noliktav[āa]|skaits|cena|pieejam[īi]ba|nav pieejams|pievienot|solis|€|eur)\b/i)[0].trim();
-    const cleaned = cleanArticleCode(raw);
-    if (/^[A-Z0-9\.\-\/]+(?:\s+[A-Z0-9\.\-\/]+)*$/i.test(cleaned)) {
-      return cleaned;
-    }
-    return "";
   }
 
 
@@ -557,10 +702,12 @@
       btn.classList.add("bc-bridge-btn-added-animate");
       const span = btn.querySelector("span");
       const resetText = (!isPDP && step > 1) ? `+ ${step}${unit} BC` : "+ BC";
-      if (span) span.innerText = "✓ Pievienots!";
-      setTimeout(() => {
+      if (span) span.textContent = "✓ Pievienots!";
+      if (btn.__resetTimeout) clearTimeout(btn.__resetTimeout);
+      btn.__resetTimeout = setTimeout(() => {
         btn.classList.remove("bc-bridge-btn-added-animate");
-        if (span) span.innerText = resetText;
+        if (span) span.textContent = resetText;
+        btn.__resetTimeout = null;
       }, 1000);
     });
 
@@ -629,21 +776,24 @@
   }
 
   function setupSearchInputListener() {
-    const bindSearch = () => {
-      const inputs = document.querySelectorAll("#search, input[name='q'], .search-autocomplete input, .minisearch input");
-      inputs.forEach((input) => {
-        if (input.__bcSearchBound) return;
-        input.__bcSearchBound = true;
-        ["input", "keyup", "focus"].forEach((evt) => {
-          input.addEventListener(evt, () => {
-            setTimeout(scanSearchAutocomplete, 150);
-            setTimeout(scanSearchAutocomplete, 450);
-          });
-        });
-      });
+    let searchScanTimer = null;
+    const scheduleSearchScan = (delay = 180) => {
+      clearTimeout(searchScanTimer);
+      searchScanTimer = setTimeout(scanSearchAutocomplete, delay);
     };
-    bindSearch();
-    setTimeout(bindSearch, 1500);
+
+    const isSearchInput = (el) =>
+      el &&
+      el.matches &&
+      el.matches("#search, input[name='q'], .search-autocomplete input, .minisearch input");
+
+    document.addEventListener("input", (e) => {
+      if (isSearchInput(e.target)) scheduleSearchScan(200);
+    }, true);
+
+    document.addEventListener("focusin", (e) => {
+      if (isSearchInput(e.target)) scheduleSearchScan(150);
+    }, true);
   }
 
   // --------------------------------------------------------------------------
@@ -768,22 +918,96 @@
     if (singleBtn) {
       singleBtn.classList.add("bc-bridge-btn-added-animate");
       const span = singleBtn.querySelector("span");
-      const originalText = span ? span.innerText : "";
-      if (span) span.innerText = `✓ Pievienots (${qty} ${unit})!`;
-      setTimeout(() => {
+      if (!singleBtn.__originalText) {
+        singleBtn.__originalText = span ? span.textContent : "";
+      }
+      if (span) span.textContent = `✓ Pievienots (${qty} ${unit})!`;
+      if (singleBtn.__resetTimeout) clearTimeout(singleBtn.__resetTimeout);
+      singleBtn.__resetTimeout = setTimeout(() => {
         singleBtn.classList.remove("bc-bridge-btn-added-animate");
-        if (span) span.innerText = originalText;
+        if (span) span.textContent = singleBtn.__originalText;
+        singleBtn.__resetTimeout = null;
       }, 1000);
     }
   }
 
+  function isOwnExtensionNode(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (
+      node.id === "bc-bridge-drawer-container" ||
+      node.id === "bc-bridge-side-tabs" ||
+      node.id === "bc-bridge-subdrawer" ||
+      node.id === "bc-bridge-widget" ||
+      node.id === "bc-bridge-modal-overlay" ||
+      node.id === "bc-bridge-settings-overlay" ||
+      node.classList.contains("bc-bridge-toast") ||
+      node.classList.contains("bc-bridge-btn-add") ||
+      node.classList.contains("bc-bridge-btn-group") ||
+      node.classList.contains("bc-bridge-btn-choose-variant") ||
+      node.classList.contains("bc-bridge-pin-btn")
+    ) {
+      return true;
+    }
+    return !!node.closest(
+      "#bc-bridge-drawer-container, #bc-bridge-side-tabs, #bc-bridge-subdrawer, #bc-bridge-widget, #bc-bridge-modal-overlay, #bc-bridge-settings-overlay"
+    );
+  }
+
   function setupMutationObserver() {
     let timeout = null;
-    const observer = new MutationObserver(() => {
+    let pendingCards = new Set();
+    let needsFullScan = false;
+    let needsAutocompleteScan = false;
+
+    const observer = new MutationObserver((mutations) => {
+      let hasRelevantMutation = false;
+
+      for (const m of mutations) {
+        if (isOwnExtensionNode(m.target)) continue;
+
+        for (const node of m.addedNodes) {
+          if (node.nodeType !== 1 || isOwnExtensionNode(node)) continue;
+          hasRelevantMutation = true;
+
+          if (
+            node.matches &&
+            node.matches("li.product-item, .product-item, .product-item-info")
+          ) {
+            pendingCards.add(node);
+          } else if (node.querySelector) {
+            if (
+              node.matches("#search_autocomplete, .search-autocomplete, .amsearch-autocomplete, [class*='amsearch-'], [class*='xsearch-']") ||
+              node.querySelector(".amsearch-wrapper-inner, .amasty-xsearch-product-item-link")
+            ) {
+              needsAutocompleteScan = true;
+            }
+            const nestedCards = node.querySelectorAll("li.product-item, .products-grid .product-item, .products-list .product-item");
+            if (nestedCards.length > 0) {
+              nestedCards.forEach((c) => pendingCards.add(c));
+            } else if (node.querySelector(".product-info-main, .product-view, .product-item-info")) {
+              needsFullScan = true;
+            }
+          }
+        }
+      }
+
+      if (!hasRelevantMutation) return;
+
       clearTimeout(timeout);
       timeout = setTimeout(() => {
-        scanAndInjectButtons();
-      }, 200);
+        if (needsFullScan) {
+          scanAndInjectButtons(null, true);
+        } else {
+          if (pendingCards.size > 0) {
+            scanAndInjectButtons(Array.from(pendingCards), needsAutocompleteScan);
+          } else if (needsAutocompleteScan) {
+            scanSearchAutocomplete();
+          }
+        }
+        pendingCards.clear();
+        needsFullScan = false;
+        needsAutocompleteScan = false;
+      }, 180);
     });
 
     observer.observe(document.body, { childList: true, subtree: true });
@@ -792,42 +1016,44 @@
   // --------------------------------------------------------------------------
   // Buffer Operations
   // --------------------------------------------------------------------------
-  function addItemToBuffer(code, name, qty = null, price = "", step = null, unit = null) {
+  function addItemToBuffer(code, name, qty = null, price = "", step = null, unit = null, options = {}) {
     if (!code) return;
+    if (!isExtensionContextValid()) {
+      showToast("Paplašinājums tika atjaunināts — lūdzu, atsvaidziniet lapu (F5).", "warn");
+      return;
+    }
 
     const detected = getProductQuantityAndStep(code, name);
     const finalStep = step !== null ? step : (detected.step || 1);
     const finalUnit = unit !== null ? unit : (detected.unit || "gab.");
     const finalQty = qty !== null ? qty : (detected.qty || finalStep);
+    const heavyLoad = !!(options && options.heavyLoad);
 
-    const existingIndex = state.buffer.findIndex(
-      (i) => i.code.toLowerCase() === code.toLowerCase()
-    );
-
-    if (existingIndex >= 0) {
-      const prevQty = parseFloat(state.buffer[existingIndex].qty) || 0;
-      state.buffer[existingIndex].qty = Math.round((prevQty + finalQty) * 100) / 100;
-      if (name && !state.buffer[existingIndex].name) state.buffer[existingIndex].name = name;
-      if (price && !state.buffer[existingIndex].price) state.buffer[existingIndex].price = price;
-      if (finalStep && finalStep !== 1 && (!state.buffer[existingIndex].step || state.buffer[existingIndex].step === 1)) {
-        state.buffer[existingIndex].step = finalStep;
-        state.buffer[existingIndex].unit = finalUnit;
-      }
-    } else {
-      state.buffer.push({
-        id: "item_" + Date.now() + "_" + Math.random().toString(36).substr(2, 5),
-        code: code,
-        name: name || "Furnitūras prece",
+    const result = expandAndMergeItem(
+      state.buffer,
+      {
+        code,
+        name,
         qty: finalQty,
+        price,
         step: finalStep,
         unit: finalUnit,
-        price: price || "",
-        addedAt: new Date().toISOString()
-      });
-    }
+        heavyLoad
+      },
+      window.BCDrawerCatalog || null
+    );
+    if (!result.added) return;
+    state.buffer = result.buffer;
 
     saveBuffer();
-    showToast(`Pievienots BC buferim: ${code} (${finalQty} ${finalUnit})`, "success");
+    if (result.expanded) {
+      showToast(
+        `Pievienots komplekts ${result.bundleCode} (${result.qty}×) → ${result.componentsAdded.length} sastāvdaļas`,
+        "success"
+      );
+    } else {
+      showToast(`Pievienots BC buferim: ${result.code} (${result.qty} ${result.unit})`, "success");
+    }
     animateWidget();
     if (state.drawerOpen) {
       renderDrawerList();
@@ -835,6 +1061,99 @@
       if (body) {
         body.scrollTop = body.scrollHeight;
       }
+    }
+  }
+
+  function addCustomSetToBuffer(setObj) {
+    if (!setObj || !Array.isArray(setObj.items) || !setObj.items.length) return;
+    if (!isExtensionContextValid()) {
+      showToast("Paplašinājums tika atjaunināts — lūdzu, atsvaidziniet lapu (F5).", "warn");
+      return;
+    }
+
+    let nextBuffer = state.buffer;
+    let addedEntries = 0;
+    let totalComponents = 0;
+    const catalog = window.BCDrawerCatalog || null;
+
+    for (const row of setObj.items) {
+      const res = expandAndMergeItem(
+        nextBuffer,
+        {
+          code: row.code,
+          name: row.name || row.code,
+          qty: row.qty
+        },
+        catalog
+      );
+      if (res.added) {
+        nextBuffer = res.buffer;
+        addedEntries++;
+        totalComponents += res.expanded ? res.componentsAdded.length : 1;
+      }
+    }
+
+    if (addedEntries === 0) {
+      showToast("Komplektā nav derīgu artikulu.", "warn");
+      return;
+    }
+
+    state.buffer = nextBuffer;
+    saveBuffer();
+    showToast(
+      `Pievienots komplekts "${setObj.name}" (${addedEntries} pozīcijas → ${totalComponents} sastāvdaļas)`,
+      "success"
+    );
+    animateWidget();
+    if (state.drawerOpen) {
+      renderDrawerList();
+      const body = document.getElementById("bc-bridge-drawer-body");
+      if (body) {
+        body.scrollTop = body.scrollHeight;
+      }
+    }
+  }
+
+  function isCodePinned(code) {
+    const cleaned = cleanArticleCode(code).toUpperCase();
+    if (!cleaned) return false;
+    return (state.hot.items || []).some((it) => (it.code || "").toUpperCase() === cleaned);
+  }
+
+  async function togglePinBufferItem(itemId) {
+    const bufItem = state.buffer.find((i) => i.id === itemId);
+    if (!bufItem) return;
+    const cleaned = cleanArticleCode(bufItem.code).toUpperCase();
+    if (!cleaned) return;
+
+    const existingIdx = (state.hot.items || []).findIndex(
+      (it) => (it.code || "").toUpperCase() === cleaned
+    );
+
+    const nextItems = (state.hot.items || []).map((it) => ({ ...it }));
+    if (existingIdx >= 0) {
+      nextItems.splice(existingIdx, 1);
+      await saveHotStorage({ items: nextItems, sets: state.hot.sets });
+      showToast(`Noņemts no karstajiem artikuliem: ${cleaned}`, "info");
+    } else {
+      const rawQty = parseFloat(bufItem.qty);
+      const norm = normalizeHotItem(
+        {
+          code: cleaned,
+          name: bufItem.name || cleaned,
+          defaultQty: Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 1,
+          category: "Buferis"
+        },
+        { ensureId: true, ensureCreatedAt: true }
+      );
+      if (norm) nextItems.push(norm);
+      await saveHotStorage({ items: nextItems, sets: state.hot.sets });
+      showToast(`⭐ Piesprausts karstajiem artikuliem: ${cleaned}`, "success");
+    }
+
+    if (state.drawerOpen) {
+      renderDrawerList();
+      if (state.activeTab === "hot") renderSubDrawer();
     }
   }
 
@@ -953,9 +1272,9 @@
     const uniqueCount = state.buffer.length;
 
     const displayCount = Math.round(totalCount * 100) / 100;
-    counter.innerText = displayCount > 99 ? "99+" : displayCount;
-    counter.style.display = totalCount > 0 ? "flex" : "none";
-    status.innerText = `${uniqueCount} artikuli (${displayCount} gab.)`;
+    counter.textContent = displayCount > 99 ? "99+" : String(displayCount);
+    counter.classList.toggle("is-empty", totalCount <= 0);
+    status.textContent = `${uniqueCount} artikuli (${displayCount} gab.)`;
   }
 
   function animateWidget() {
@@ -1047,6 +1366,26 @@
     container.id = "bc-bridge-drawer-container";
     container.innerHTML = `
       <div class="bc-bridge-drawer-overlay" id="bc-bridge-overlay"></div>
+      <div class="bc-bridge-subdrawer" id="bc-bridge-subdrawer" aria-hidden="true"></div>
+      <div class="bc-bridge-side-tabs" id="bc-bridge-side-tabs" aria-hidden="true">
+        <div class="bc-bridge-tabs-inner">
+          <button type="button" class="bc-bridge-side-tab-inner" data-tab="tandembox" title="Tandembox atvilktņu konfigurators un ORGA-LINE">
+            <span class="bc-bridge-side-tab-label">Tandembox</span>
+          </button>
+          <button type="button" class="bc-bridge-side-tab-inner" data-tab="merivobox" title="Merivobox atvilktņu konfigurators">
+            <span class="bc-bridge-side-tab-label">Merivobox</span>
+          </button>
+          <button type="button" class="bc-bridge-side-tab-inner" data-tab="legrabox" title="Legrabox un myLEGRABOX konfigurators">
+            <span class="bc-bridge-side-tab-label">Legrabox</span>
+          </button>
+        </div>
+        <div class="bc-bridge-tabs-outer">
+          <button type="button" class="bc-bridge-side-tab-outer" data-tab="hot" title="Karstie artikuli un pielāgotie komplekti">
+            <span class="bc-bridge-side-tab-accent"></span>
+            <span class="bc-bridge-side-tab-label">Karstie artikuli</span>
+          </button>
+        </div>
+      </div>
       <div class="bc-bridge-drawer" id="bc-bridge-drawer">
         <div class="bc-bridge-drawer-header">
           <div class="bc-bridge-drawer-title-wrap">
@@ -1176,6 +1515,90 @@
       showToast("Pārbauda atjauninājumus...", "info");
       checkForUpdates(true);
     });
+
+    const sideTabs = document.getElementById("bc-bridge-side-tabs");
+    if (sideTabs) {
+      sideTabs.addEventListener("click", (e) => {
+        const tabBtn = e.target.closest("[data-tab]");
+        if (!tabBtn) return;
+        setActiveTab(tabBtn.dataset.tab);
+      });
+    }
+
+    // Event delegation for drawer item cards
+    const drawerBody = document.getElementById("bc-bridge-drawer-body");
+    if (drawerBody) {
+      drawerBody.addEventListener("click", (e) => {
+        const pinBtn = e.target.closest(".bc-bridge-pin-btn");
+        if (pinBtn) {
+          togglePinBufferItem(pinBtn.dataset.id);
+          return;
+        }
+        const delBtn = e.target.closest(".bc-bridge-item-delete");
+        if (delBtn) {
+          removeItem(delBtn.dataset.id);
+          return;
+        }
+        const qtyBtn = e.target.closest(".bc-bridge-qty-btn");
+        if (qtyBtn) {
+          const delta = qtyBtn.dataset.action === "inc" ? 1 : -1;
+          updateItemQty(qtyBtn.dataset.id, delta);
+        }
+      });
+
+      drawerBody.addEventListener("change", (e) => {
+        const target = e.target;
+        if (target.classList.contains("bc-bridge-item-code-input")) {
+          const item = state.buffer.find((i) => i.id === target.dataset.id);
+          const val = cleanArticleCode(target.value);
+          if (item && val) {
+            item.code = val;
+            saveBuffer();
+            renderDrawerList();
+          }
+          return;
+        }
+        if (target.classList.contains("bc-bridge-qty-input")) {
+          setItemQty(target.dataset.id, target.value);
+        }
+      });
+    }
+  }
+
+  function setActiveTab(tab) {
+    if (!state.drawerOpen) return;
+    if (state.activeTab === tab) {
+      state.activeTab = null;
+    } else {
+      state.activeTab = tab;
+    }
+    syncSideTabsAndSubdrawer();
+  }
+
+  function syncSideTabsAndSubdrawer() {
+    const sideTabs = document.getElementById("bc-bridge-side-tabs");
+    const subdrawer = document.getElementById("bc-bridge-subdrawer");
+    if (!sideTabs || !subdrawer) return;
+
+    const isOpen = !!state.drawerOpen;
+    const hasActiveSub = isOpen && !!state.activeTab;
+
+    sideTabs.classList.toggle("active", isOpen);
+    sideTabs.classList.toggle("has-subdrawer-open", hasActiveSub);
+    sideTabs.setAttribute("aria-hidden", String(!isOpen));
+
+    sideTabs.querySelectorAll("[data-tab]").forEach((btn) => {
+      btn.classList.toggle("active", hasActiveSub && btn.dataset.tab === state.activeTab);
+    });
+
+    if (hasActiveSub) {
+      subdrawer.classList.add("active");
+      subdrawer.setAttribute("aria-hidden", "false");
+      renderSubDrawer();
+    } else {
+      subdrawer.classList.remove("active");
+      subdrawer.setAttribute("aria-hidden", "true");
+    }
   }
 
   function toggleDrawer(open) {
@@ -1189,9 +1612,11 @@
       overlay.classList.add("active");
       drawer.classList.add("active");
     } else {
+      state.activeTab = null;
       overlay.classList.remove("active");
       drawer.classList.remove("active");
     }
+    syncSideTabsAndSubdrawer();
   }
 
   function renderDrawerList() {
@@ -1222,18 +1647,22 @@
       return;
     }
 
-    body.innerHTML = "";
+    const frag = document.createDocumentFragment();
     state.buffer.forEach((item) => {
       const detected = getProductQuantityAndStep(item.code, item.name);
       const effectiveStep = item.step || detected.step || 1;
       const effectiveUnit = item.unit || detected.unit || "gab.";
+      const pinned = isCodePinned(item.code);
 
       const card = document.createElement("div");
       card.className = "bc-bridge-item-card";
       card.innerHTML = `
         <div class="bc-bridge-item-top">
-          <input type="text" class="bc-bridge-item-code-input" value="${escapeHtml(item.code)}" title="Klikšķiniet, lai labotu artikula kodu pirms kopēšanas" data-id="${item.id}">
-          <button class="bc-bridge-item-delete" title="Dzēst artikulu" data-id="${item.id}">✕</button>
+          <input type="text" class="bc-bridge-item-code-input" value="${escapeHtml(item.code)}" title="Klikšķiniet, lai labotu artikula kodu pirms kopēšanas" data-id="${escapeHtml(item.id)}">
+          <div class="bc-bridge-item-actions">
+            <button type="button" class="bc-bridge-pin-btn ${pinned ? "is-pinned" : ""}" title="${pinned ? "Noņemt no karstajiem artikuliem" : "Piespraust karstajiem artikuliem"}" data-id="${escapeHtml(item.id)}">⭐</button>
+            <button type="button" class="bc-bridge-item-delete" title="Dzēst artikulu" data-id="${escapeHtml(item.id)}">✕</button>
+          </div>
         </div>
         <p class="bc-bridge-item-name">${escapeHtml(item.name || "Furnitūras prece")}</p>
         <div class="bc-bridge-item-bottom">
@@ -1242,32 +1671,1177 @@
             ${effectiveStep && effectiveStep !== 1 ? `<span class="bc-bridge-item-step-badge" title="Preces solis: ${effectiveStep}${effectiveUnit}">solis: ${effectiveStep}${effectiveUnit}</span>` : ""}
           </div>
           <div class="bc-bridge-qty-controls">
-            <button class="bc-bridge-qty-btn" data-action="dec" data-id="${item.id}" title="Samazināt par ${effectiveStep}">–</button>
-            <input type="number" class="bc-bridge-qty-input" value="${item.qty}" min="${effectiveStep}" step="${effectiveStep}" data-id="${item.id}" title="Solis: ${effectiveStep}${effectiveUnit}">
-            <button class="bc-bridge-qty-btn" data-action="inc" data-id="${item.id}" title="Palielināt par ${effectiveStep}">+</button>
+            <button class="bc-bridge-qty-btn" data-action="dec" data-id="${escapeHtml(item.id)}" title="Samazināt par ${effectiveStep}">–</button>
+            <input type="number" class="bc-bridge-qty-input" value="${escapeHtml(item.qty)}" min="${effectiveStep}" step="${effectiveStep}" data-id="${escapeHtml(item.id)}" title="Solis: ${effectiveStep}${effectiveUnit}">
+            <button class="bc-bridge-qty-btn" data-action="inc" data-id="${escapeHtml(item.id)}" title="Palielināt par ${effectiveStep}">+</button>
           </div>
         </div>
       `;
 
-      // Event listeners for item card
-      card.querySelector(".bc-bridge-item-delete").addEventListener("click", () => removeItem(item.id));
-      card.querySelector('[data-action="dec"]').addEventListener("click", () => updateItemQty(item.id, -1));
-      card.querySelector('[data-action="inc"]').addEventListener("click", () => updateItemQty(item.id, 1));
-      
-      const codeInput = card.querySelector(".bc-bridge-item-code-input");
-      codeInput.addEventListener("change", (e) => {
-        const val = cleanArticleCode(e.target.value);
-        if (val) {
-          item.code = val;
-          saveBuffer();
+      frag.appendChild(card);
+    });
+    body.innerHTML = "";
+    body.appendChild(frag);
+  }
+
+  // --------------------------------------------------------------------------
+  // Left Sub-Drawer: Configurator (Tandembox, Merivobox, Legrabox) & Karstie Artikuli
+  // --------------------------------------------------------------------------
+  function resolveConfiguratorState(sysId) {
+    const catalog = window.BCDrawerCatalog;
+    if (!catalog || !catalog.SYSTEMS || !catalog.SYSTEMS[sysId]) return null;
+
+    const sys = catalog.SYSTEMS[sysId];
+    const cfg = state.configurator[sysId] || (state.configurator[sysId] = {});
+    const series = sys.series.find((s) => s.id === cfg.seriesId) || sys.series[0];
+    cfg.seriesId = series.id;
+
+    const typeObj = series.types.find((t) => t.typeId === cfg.typeId) || series.types[0];
+    cfg.typeId = typeObj.typeId;
+
+    const typeBundles = catalog.findBundles({
+      system: sysId,
+      series: series.id,
+      typeId: typeObj.typeId
+    });
+
+    const validColors = (typeObj.colorCodes || []).filter((c) =>
+      typeBundles.some((b) => b.colorCode === c)
+    );
+    const colorChoices = validColors.length ? validColors : (typeObj.colorCodes || []);
+    if (!colorChoices.includes(cfg.colorCode)) {
+      cfg.colorCode = colorChoices[0];
+    }
+
+    const validDepths = (typeObj.depths || []).filter((d) =>
+      typeBundles.some((b) => b.colorCode === cfg.colorCode && b.depth === d)
+    );
+    const depthChoices = validDepths.length ? validDepths : (typeObj.depths || []);
+    if (!depthChoices.includes(cfg.depth)) {
+      cfg.depth = depthChoices[0];
+    }
+
+    const bundle =
+      catalog.findBundles({
+        system: sysId,
+        series: series.id,
+        typeId: typeObj.typeId,
+        colorCode: cfg.colorCode,
+        depth: cfg.depth
+      })[0] || null;
+
+    const canToggleHeavy = !!(bundle && bundle.heavyRunnerOverride && bundle.heavyLoadKg);
+    const isLockedHeavy = !!(bundle && !canToggleHeavy && bundle.defaultLoadKg >= 65);
+    if (!canToggleHeavy) {
+      cfg.heavyLoad = false;
+    }
+
+    const rawQty = parseInt(cfg.qty, 10);
+    cfg.qty = Number.isFinite(rawQty) && rawQty >= 1 ? rawQty : 1;
+
+    const effectiveHeavy = canToggleHeavy ? !!cfg.heavyLoad : false;
+    const expanded = bundle
+      ? catalog.expandDrawerCode(bundle.code, { qty: cfg.qty, heavyLoad: effectiveHeavy })
+      : null;
+
+    const colorDict = catalog.COLORS[series.colorKey] || catalog.COLORS[sysId] || {};
+
+    return {
+      catalog,
+      sys,
+      cfg,
+      series,
+      typeObj,
+      colorChoices,
+      depthChoices,
+      colorDict,
+      bundle,
+      canToggleHeavy,
+      isLockedHeavy,
+      effectiveHeavy,
+      expanded
+    };
+  }
+
+  function renderSubDrawer() {
+    const sub = document.getElementById("bc-bridge-subdrawer");
+    if (!sub || !state.activeTab) return;
+
+    if (state.activeTab === "hot") {
+      renderHotDrawer(sub);
+      return;
+    }
+
+    renderConfiguratorDrawer(sub, state.activeTab);
+  }
+
+  function buildConfiguratorSearchResultsHtml(sysId, query) {
+    const catalog = window.BCDrawerCatalog;
+    if (!catalog) return "";
+    const trimmed = String(query || "").trim();
+    if (!trimmed) return "";
+
+    const hits = catalog.searchCatalog(trimmed, { system: sysId }).slice(0, 25);
+    if (hits.length === 0) {
+      return `<div class="bc-bridge-search-results"><div class="bc-bridge-search-row"><span class="bc-bridge-search-name">Nekas netika atrasts vaicājumam "${escapeHtml(trimmed)}"</span></div></div>`;
+    }
+
+    const rowsHtml = hits
+      .map((hit) => {
+        if (hit.kind === "orgaline") {
+          return `
+            <div class="bc-bridge-search-row" data-search-kind="orgaline" data-code="${escapeHtml(hit.code)}" data-group="${escapeHtml(hit.group || "")}">
+              <div class="bc-bridge-search-row-info">
+                <span class="bc-bridge-search-code">${escapeHtml(hit.code)} · ORGA-LINE</span>
+                <span class="bc-bridge-search-name" title="${escapeHtml(hit.name)}">${escapeHtml(hit.name)}</span>
+              </div>
+              <button type="button" class="bc-bridge-search-pick-btn" data-action="quick-add-orga" data-code="${escapeHtml(hit.code)}">+ BC</button>
+            </div>
+          `;
+        }
+
+        const cDict =
+          hit.series === "mylegrabox"
+            ? catalog.COLORS.mylegrabox
+            : catalog.COLORS[hit.system] || {};
+        const colMeta = cDict[hit.colorCode];
+        const metaTxt = `${colMeta ? colMeta.short : hit.colorCode} · ${hit.depth} mm · ${hit.defaultLoadKg} kg`;
+
+        return `
+          <div class="bc-bridge-search-row" data-search-kind="bundle" data-code="${escapeHtml(hit.code)}" data-series="${escapeHtml(hit.series)}" data-type="${escapeHtml(hit.typeId)}" data-color="${escapeHtml(hit.colorCode)}" data-depth="${escapeHtml(hit.depth)}" style="cursor: pointer !important;">
+            <div class="bc-bridge-search-row-info">
+              <span class="bc-bridge-search-code">${escapeHtml(hit.code)} · ${escapeHtml(metaTxt)}</span>
+              <span class="bc-bridge-search-name" title="${escapeHtml(hit.name)}">${escapeHtml(hit.name)}</span>
+            </div>
+            <button type="button" class="bc-bridge-search-pick-btn" data-action="pick-bundle">Izvēlēties</button>
+          </div>
+        `;
+      })
+      .join("");
+
+    return `<div class="bc-bridge-search-results">${rowsHtml}</div>`;
+  }
+
+  function renderOrgaLineSectionHtml(catalog, sys, cfg) {
+    const groups = sys.orgaLineGroups || [];
+    const activeGroup = cfg.orgaGroup || "all";
+    const orgaItems = catalog.ORGA_LINE || [];
+
+    const pillsHtml = `
+      <div class="bc-bridge-hot-pills">
+        <button type="button" class="bc-bridge-hot-pill ${activeGroup === "all" ? "active" : ""}" data-orga-group="all">Visi (${orgaItems.length})</button>
+        ${groups
+          .map((g) => {
+            const cnt = orgaItems.filter((it) => it.group === g.id).length;
+            return `<button type="button" class="bc-bridge-hot-pill ${activeGroup === g.id ? "active" : ""}" data-orga-group="${escapeHtml(g.id)}">${escapeHtml(g.label)} (${cnt})</button>`;
+          })
+          .join("")}
+      </div>
+    `;
+
+    const visibleGroups = activeGroup === "all" ? groups : groups.filter((g) => g.id === activeGroup);
+    const groupsHtml = visibleGroups
+      .map((g) => {
+        const items = orgaItems.filter((it) => it.group === g.id);
+        if (!items.length) return "";
+        const cardsHtml = items
+          .map((item) => {
+            const itemQty =
+              cfg.orgaQty && cfg.orgaQty[item.code] && cfg.orgaQty[item.code] > 0
+                ? cfg.orgaQty[item.code]
+                : 1;
+            const dimBadge = item.width
+              ? `${item.width} mm${item.depth ? ` × ${item.depth} mm` : ""}`
+              : "";
+            return `
+              <div class="bc-bridge-orga-card" data-orga-code="${escapeHtml(item.code)}">
+                <div class="bc-bridge-orga-top">
+                  <span class="bc-bridge-search-code">${escapeHtml(item.code)}</span>
+                  <div class="bc-bridge-item-actions">
+                    ${dimBadge ? `<span class="bc-bridge-hot-cat-tag">${escapeHtml(dimBadge)}</span>` : ""}
+                    ${item.bookletPrice ? `<span class="bc-bridge-hot-cat-tag">${escapeHtml(item.bookletPrice)} €</span>` : ""}
+                  </div>
+                </div>
+                <p class="bc-bridge-item-name">${escapeHtml(item.name)}</p>
+                <div class="bc-bridge-orga-bottom">
+                  <div class="bc-bridge-qty-controls">
+                    <button type="button" class="bc-bridge-qty-btn" data-orga-qty="dec" data-code="${escapeHtml(item.code)}">–</button>
+                    <input type="number" class="bc-bridge-qty-input" data-orga-qty-input="${escapeHtml(item.code)}" value="${escapeHtml(itemQty)}" min="1" step="1">
+                    <button type="button" class="bc-bridge-qty-btn" data-orga-qty="inc" data-code="${escapeHtml(item.code)}">+</button>
+                  </div>
+                  <button type="button" class="bc-bridge-search-pick-btn" data-action="add-orga" data-code="${escapeHtml(item.code)}">+ BC</button>
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+
+        return `
+          <div class="bc-bridge-orga-group">
+            <div class="bc-bridge-orga-group-title">${escapeHtml(g.label)}</div>
+            ${cardsHtml}
+          </div>
+        `;
+      })
+      .join("");
+
+    return `${pillsHtml}${groupsHtml}`;
+  }
+
+  function renderConfiguratorDrawer(sub, sysId) {
+    const resolved = resolveConfiguratorState(sysId);
+    if (!resolved) {
+      sub.innerHTML = `
+        <div class="bc-bridge-sub-header">
+          <div class="bc-bridge-sub-title-wrap">
+            <h3 class="bc-bridge-sub-title">${escapeHtml(sysId.toUpperCase())}</h3>
+            <p class="bc-bridge-sub-subtitle">Katalogs nav ielādēts</p>
+          </div>
+          <button type="button" class="bc-bridge-sub-close" id="bc-bridge-sub-close" title="Aizvērt">✕</button>
+        </div>
+        <div class="bc-bridge-sub-body">
+          <div class="bc-bridge-hot-empty">Neizdevās ielādēt lokālo katalogu (BCDrawerCatalog).</div>
+        </div>
+      `;
+      document.getElementById("bc-bridge-sub-close")?.addEventListener("click", () => setActiveTab(state.activeTab));
+      return;
+    }
+
+    const {
+      catalog,
+      sys,
+      cfg,
+      series,
+      typeObj,
+      colorChoices,
+      depthChoices,
+      colorDict,
+      bundle,
+      canToggleHeavy,
+      isLockedHeavy,
+      effectiveHeavy,
+      expanded
+    } = resolved;
+
+    const isTandembox = sysId === "tandembox";
+    const isOrgaMode = isTandembox && cfg.section === "orgaline";
+
+    const seriesSwitchHtml =
+      sys.series.length > 1
+        ? `
+          <div class="bc-bridge-seg-tabs">
+            ${sys.series
+              .map(
+                (s) =>
+                  `<button type="button" class="bc-bridge-seg-tab ${s.id === series.id ? "active" : ""}" data-cfg-series="${escapeHtml(s.id)}">${escapeHtml(s.label)}</button>`
+              )
+              .join("")}
+          </div>
+        `
+        : "";
+
+    const tandemSectionSwitchHtml = isTandembox
+      ? `
+        <div class="bc-bridge-seg-tabs">
+          <button type="button" class="bc-bridge-seg-tab ${!isOrgaMode ? "active" : ""}" data-tb-section="drawers">Atvilktņu komplekti</button>
+          <button type="button" class="bc-bridge-seg-tab ${isOrgaMode ? "active" : ""}" data-tb-section="orgaline">ORGA-LINE sadalītāji</button>
+        </div>
+      `
+      : "";
+
+    let mainBodyHtml = "";
+    if (isOrgaMode) {
+      mainBodyHtml = renderOrgaLineSectionHtml(catalog, sys, cfg);
+    } else {
+      const typesHtml = series.types
+        .map(
+          (t) => `
+            <button type="button" class="bc-bridge-cfg-btn bc-bridge-cfg-type-btn ${t.typeId === typeObj.typeId ? "active" : ""}" data-cfg-type="${escapeHtml(t.typeId)}" title="${escapeHtml(t.description || t.label)}">
+              <span>${escapeHtml(t.label)}</span>
+            </button>
+          `
+        )
+        .join("");
+
+      const colorsHtml = colorChoices
+        .map((cCode) => {
+          const meta = colorDict[cCode] || { code: cCode, label: cCode, short: cCode, hex: "#cbd5e1" };
+          return `
+            <button type="button" class="bc-bridge-cfg-btn ${cCode === cfg.colorCode ? "active" : ""}" data-cfg-color="${escapeHtml(cCode)}" title="${escapeHtml(meta.label)}">
+              <span class="bc-bridge-color-swatch" style="background-color: ${escapeHtml(meta.hex)} !important;"></span>
+              <span>${escapeHtml(meta.label)} (${escapeHtml(meta.short)})</span>
+            </button>
+          `;
+        })
+        .join("");
+
+      const depthsHtml = depthChoices
+        .map(
+          (d) => `
+            <button type="button" class="bc-bridge-cfg-btn ${d === cfg.depth ? "active" : ""}" data-cfg-depth="${escapeHtml(d)}">${escapeHtml(d)} mm</button>
+          `
+        )
+        .join("");
+
+      let loadBtnClass = "bc-bridge-load-btn";
+      let loadDisabledAttr = "";
+      let loadBtnText = `${escapeHtml(sys.heavyLabel)}`;
+      let loadNote = "";
+
+      if (isLockedHeavy && bundle) {
+        loadBtnClass += " locked-default";
+        loadDisabledAttr = "disabled";
+        loadBtnText = `✓ ${escapeHtml(bundle.defaultLoadKg)} kg (noklusējums)`;
+        loadNote = "Šajā dziļumā smagās vadotnes jau ir iekļautas";
+      } else if (canToggleHeavy && bundle) {
+        if (effectiveHeavy) {
+          loadBtnClass += " active";
+          loadBtnText = `✓ ${escapeHtml(bundle.heavyLoadKg)} kg aktīvs`;
+          loadNote = `Pārslēgts no ${bundle.defaultLoadKg} kg uz ${bundle.heavyRunnerOverride.code}`;
+        } else {
+          loadBtnText = `Pārslēgt uz ${escapeHtml(bundle.heavyLoadKg)} kg`;
+          loadNote = `Pašlaik: ${bundle.defaultLoadKg} kg (eamf.lv noklusējums)`;
+        }
+      } else {
+        loadDisabledAttr = "disabled";
+        if (bundle && bundle.depth < 500) {
+          loadNote = `${sys.heavyLabel} vadotnes no 500 mm`;
+        } else {
+          loadNote = `Tikai ${bundle ? bundle.defaultLoadKg + " kg" : sys.defaultLabel}`;
+        }
+      }
+
+      const previewHtml =
+        bundle && expanded && expanded.matched
+          ? `
+            <div class="bc-bridge-preview-box">
+              <div class="bc-bridge-preview-head">
+                <span class="bc-bridge-preview-code">${escapeHtml(bundle.code)}</span>
+                <span class="bc-bridge-preview-meta">
+                  ${escapeHtml(expanded.loadKg)} kg · ${escapeHtml(expanded.items.length)} sastāvdaļas${bundle.bookletPrice ? ` · ~${escapeHtml(bundle.bookletPrice)} €` : ""}${expanded.heavyApplied ? " · Smagās vadotnes" : ""}
+                </span>
+              </div>
+              <div class="bc-bridge-preview-list">
+                ${expanded.items
+                  .map(
+                    (comp) => `
+                      <div class="bc-bridge-preview-row">
+                        <span class="bc-bridge-preview-qty">${escapeHtml(comp.qty)}×</span>
+                        <span class="bc-bridge-preview-sku">${escapeHtml(comp.code)}</span>
+                        <span class="bc-bridge-preview-name">— ${escapeHtml(comp.name)}</span>
+                      </div>
+                    `
+                  )
+                  .join("")}
+              </div>
+            </div>
+          `
+          : `<div class="bc-bridge-hot-empty">Šī kombinācija nav pieejama katalogā.</div>`;
+
+      mainBodyHtml = `
+        <div class="bc-bridge-cfg-section">
+          <div class="bc-bridge-cfg-label">
+            <span>1. Tips / augstums</span>
+            <span>${escapeHtml(typeObj.description || "")}</span>
+          </div>
+          <div class="bc-bridge-cfg-grid">${typesHtml}</div>
+        </div>
+
+        <div class="bc-bridge-cfg-section">
+          <div class="bc-bridge-cfg-label"><span>2. Krāsa</span></div>
+          <div class="bc-bridge-cfg-grid">${colorsHtml}</div>
+        </div>
+
+        <div class="bc-bridge-cfg-section">
+          <div class="bc-bridge-cfg-label"><span>3. Dziļums (mm)</span></div>
+          <div class="bc-bridge-cfg-grid">${depthsHtml}</div>
+        </div>
+
+        <div class="bc-bridge-cfg-section">
+          <div class="bc-bridge-cfg-label"><span>4. Vadotņu slodze</span></div>
+          <div class="bc-bridge-load-row">
+            <button type="button" class="${loadBtnClass}" id="bc-bridge-cfg-load-toggle" ${loadDisabledAttr}>${loadBtnText}</button>
+            <span class="bc-bridge-load-note">${escapeHtml(loadNote)}</span>
+          </div>
+        </div>
+
+        <div class="bc-bridge-cfg-section">
+          <div class="bc-bridge-cfg-label"><span>5. Daudzums un pievienošana</span></div>
+          <div class="bc-bridge-cfg-action-row">
+            <div class="bc-bridge-qty-controls">
+              <button type="button" class="bc-bridge-qty-btn" id="bc-bridge-cfg-qty-dec">–</button>
+              <input type="number" class="bc-bridge-qty-input" id="bc-bridge-cfg-qty-input" value="${escapeHtml(cfg.qty)}" min="1" step="1">
+              <button type="button" class="bc-bridge-qty-btn" id="bc-bridge-cfg-qty-inc">+</button>
+            </div>
+            <button type="button" class="bc-bridge-cfg-add-btn" id="bc-bridge-cfg-add" ${!bundle ? "disabled" : ""}>
+              + Pievienot buferim
+            </button>
+          </div>
+        </div>
+
+        ${previewHtml}
+      `;
+    }
+
+    sub.innerHTML = `
+      <div class="bc-bridge-sub-header">
+        <div class="bc-bridge-sub-title-wrap">
+          <h3 class="bc-bridge-sub-title">${escapeHtml(sys.label)} konfigurators</h3>
+          <p class="bc-bridge-sub-subtitle">${escapeHtml(series.label)} · Verificēts pret eamf.lv</p>
+        </div>
+        <button type="button" class="bc-bridge-sub-close" id="bc-bridge-sub-close" title="Aizvērt">✕</button>
+      </div>
+      <div class="bc-bridge-sub-body" id="bc-bridge-sub-body">
+        <div class="bc-bridge-sub-search-wrap">
+          <input type="text" class="bc-bridge-sub-input" id="bc-bridge-cfg-search" placeholder="Meklēt pēc koda vai nosaukuma (piem., 55.50, ZSI, izlietnes)..." value="${escapeHtml(cfg.search || "")}" autocomplete="off" spellcheck="false">
+          ${cfg.search ? `<button type="button" class="bc-bridge-sub-search-clear" id="bc-bridge-cfg-search-clear">✕</button>` : ""}
+        </div>
+        <div id="bc-bridge-cfg-search-results">${buildConfiguratorSearchResultsHtml(sysId, cfg.search)}</div>
+        ${seriesSwitchHtml}
+        ${tandemSectionSwitchHtml}
+        ${mainBodyHtml}
+      </div>
+    `;
+
+    wireConfiguratorEvents(sub, sysId, resolved);
+  }
+
+  function wireConfiguratorEvents(sub, sysId, resolved) {
+    const { cfg, catalog, bundle, effectiveHeavy } = resolved;
+
+    document.getElementById("bc-bridge-sub-close")?.addEventListener("click", () => {
+      setActiveTab(state.activeTab);
+    });
+
+    const searchInput = document.getElementById("bc-bridge-cfg-search");
+    const searchResultsEl = document.getElementById("bc-bridge-cfg-search-results");
+    const clearSearchBtn = document.getElementById("bc-bridge-cfg-search-clear");
+
+    if (searchInput && searchResultsEl) {
+      searchInput.addEventListener("input", () => {
+        cfg.search = searchInput.value;
+        searchResultsEl.innerHTML = buildConfiguratorSearchResultsHtml(sysId, cfg.search);
+      });
+    }
+
+    if (clearSearchBtn) {
+      clearSearchBtn.addEventListener("click", () => {
+        cfg.search = "";
+        renderConfiguratorDrawer(sub, sysId);
+      });
+    }
+
+    if (searchResultsEl) {
+      searchResultsEl.addEventListener("click", (e) => {
+        const quickOrgaBtn = e.target.closest("[data-action='quick-add-orga']");
+        if (quickOrgaBtn) {
+          e.stopPropagation();
+          const code = quickOrgaBtn.dataset.code;
+          const item = (catalog.ORGA_LINE || []).find((it) => it.code === code);
+          if (item) {
+            addItemToBuffer(item.code, item.name, 1, item.bookletPrice || "", 1, "gab.");
+          }
+          return;
+        }
+
+        const row = e.target.closest(".bc-bridge-search-row");
+        if (!row) return;
+        const kind = row.dataset.searchKind;
+        if (kind === "bundle") {
+          cfg.seriesId = row.dataset.series;
+          cfg.typeId = row.dataset.type;
+          cfg.colorCode = row.dataset.color;
+          cfg.depth = Number(row.dataset.depth);
+          cfg.search = "";
+          if (sysId === "tandembox") cfg.section = "drawers";
+          renderConfiguratorDrawer(sub, sysId);
+        } else if (kind === "orgaline" && sysId === "tandembox") {
+          cfg.section = "orgaline";
+          cfg.orgaGroup = row.dataset.group || "all";
+          cfg.search = "";
+          renderConfiguratorDrawer(sub, sysId);
         }
       });
+    }
 
-      const qtyInput = card.querySelector(".bc-bridge-qty-input");
-      qtyInput.addEventListener("change", (e) => setItemQty(item.id, e.target.value));
-
-      body.appendChild(card);
+    sub.querySelectorAll("[data-cfg-series]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        cfg.seriesId = btn.dataset.cfgSeries;
+        renderConfiguratorDrawer(sub, sysId);
+      });
     });
+
+    sub.querySelectorAll("[data-tb-section]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        cfg.section = btn.dataset.tbSection;
+        renderConfiguratorDrawer(sub, sysId);
+      });
+    });
+
+    sub.querySelectorAll("[data-cfg-type]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        cfg.typeId = btn.dataset.cfgType;
+        renderConfiguratorDrawer(sub, sysId);
+      });
+    });
+
+    sub.querySelectorAll("[data-cfg-color]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        cfg.colorCode = btn.dataset.cfgColor;
+        renderConfiguratorDrawer(sub, sysId);
+      });
+    });
+
+    sub.querySelectorAll("[data-cfg-depth]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        cfg.depth = Number(btn.dataset.cfgDepth);
+        renderConfiguratorDrawer(sub, sysId);
+      });
+    });
+
+    document.getElementById("bc-bridge-cfg-load-toggle")?.addEventListener("click", () => {
+      cfg.heavyLoad = !cfg.heavyLoad;
+      renderConfiguratorDrawer(sub, sysId);
+    });
+
+    document.getElementById("bc-bridge-cfg-qty-dec")?.addEventListener("click", () => {
+      cfg.qty = Math.max(1, (parseInt(cfg.qty, 10) || 1) - 1);
+      renderConfiguratorDrawer(sub, sysId);
+    });
+
+    document.getElementById("bc-bridge-cfg-qty-inc")?.addEventListener("click", () => {
+      cfg.qty = (parseInt(cfg.qty, 10) || 1) + 1;
+      renderConfiguratorDrawer(sub, sysId);
+    });
+
+    document.getElementById("bc-bridge-cfg-qty-input")?.addEventListener("change", (e) => {
+      const val = parseInt(e.target.value, 10);
+      cfg.qty = Number.isFinite(val) && val >= 1 ? val : 1;
+      renderConfiguratorDrawer(sub, sysId);
+    });
+
+    document.getElementById("bc-bridge-cfg-add")?.addEventListener("click", () => {
+      if (!bundle) return;
+      addItemToBuffer(
+        bundle.code,
+        bundle.name,
+        cfg.qty,
+        bundle.bookletPrice || "",
+        1,
+        "gab.",
+        { heavyLoad: effectiveHeavy }
+      );
+    });
+
+    // ORGA-LINE controls
+    sub.querySelectorAll("[data-orga-group]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        cfg.orgaGroup = btn.dataset.orgaGroup;
+        renderConfiguratorDrawer(sub, sysId);
+      });
+    });
+
+    sub.querySelectorAll("[data-orga-qty]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const code = btn.dataset.code;
+        if (!cfg.orgaQty) cfg.orgaQty = {};
+        const cur = cfg.orgaQty[code] || 1;
+        cfg.orgaQty[code] = btn.dataset.orgaQty === "inc" ? cur + 1 : Math.max(1, cur - 1);
+        const inp = sub.querySelector(`[data-orga-qty-input="${CSS.escape(code)}"]`);
+        if (inp) inp.value = String(cfg.orgaQty[code]);
+      });
+    });
+
+    sub.querySelectorAll("[data-orga-qty-input]").forEach((inp) => {
+      inp.addEventListener("change", () => {
+        const code = inp.dataset.orgaQtyInput;
+        if (!cfg.orgaQty) cfg.orgaQty = {};
+        const val = parseInt(inp.value, 10);
+        cfg.orgaQty[code] = Number.isFinite(val) && val >= 1 ? val : 1;
+        inp.value = String(cfg.orgaQty[code]);
+      });
+    });
+
+    sub.querySelectorAll("[data-action='add-orga']").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const code = btn.dataset.code;
+        const item = (catalog.ORGA_LINE || []).find((it) => it.code === code);
+        if (!item) return;
+        const qty = (cfg.orgaQty && cfg.orgaQty[code]) || 1;
+        addItemToBuffer(item.code, item.name, qty, item.bookletPrice || "", 1, "gab.");
+      });
+    });
+  }
+
+  // --------------------------------------------------------------------------
+  // Karstie Artikuli (Hot Items & Custom Sets) Sub-Drawer
+  // --------------------------------------------------------------------------
+  function getHotCategories() {
+    const cats = new Set();
+    (state.hot.items || []).forEach((it) => {
+      if (it.category) cats.add(it.category);
+    });
+    (state.hot.sets || []).forEach((s) => {
+      if (s.category) cats.add(s.category);
+    });
+    return ["Visi", ...Array.from(cats).sort((a, b) => a.localeCompare(b))];
+  }
+
+  function buildHotListsHtml() {
+    const q = (state.hotUI.search || "").trim().toLowerCase();
+    const cat = state.hotUI.category || "Visi";
+
+    const items = (state.hot.items || []).filter((it) => {
+      if (cat !== "Visi" && it.category !== cat) return false;
+      if (!q) return true;
+      const hay = `${it.code} ${it.name} ${it.category}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    const sets = (state.hot.sets || []).filter((s) => {
+      if (cat !== "Visi" && s.category !== cat) return false;
+      if (!q) return true;
+      const compHay = (s.items || []).map((si) => `${si.code} ${si.name}`).join(" ");
+      const hay = `${s.name} ${s.category} ${compHay}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+    const setsHtml = sets.length
+      ? sets
+          .map(
+            (s) => `
+              <div class="bc-bridge-hot-card" data-hot-set-id="${escapeHtml(s.id)}">
+                <div class="bc-bridge-hot-card-top">
+                  <strong style="font-size: 12.5px !important; color: #0f172a !important;">${escapeHtml(s.name)}</strong>
+                  <span class="bc-bridge-hot-cat-tag">${escapeHtml(s.category)} · ${escapeHtml(s.items.length)} poz.</span>
+                </div>
+                <div class="bc-bridge-preview-list">
+                  ${s.items
+                    .map(
+                      (row) => `
+                        <div class="bc-bridge-preview-row">
+                          <span class="bc-bridge-preview-qty">${escapeHtml(row.qty)}×</span>
+                          <span class="bc-bridge-preview-sku">${escapeHtml(row.code)}</span>
+                          ${row.name ? `<span class="bc-bridge-preview-name">— ${escapeHtml(row.name)}</span>` : ""}
+                        </div>
+                      `
+                    )
+                    .join("")}
+                </div>
+                <div class="bc-bridge-hot-card-actions">
+                  <button type="button" class="bc-bridge-search-pick-btn" data-hot-action="add-set" data-id="${escapeHtml(s.id)}">+ Visu komplektu BC</button>
+                  <div class="bc-bridge-hot-mini-btns">
+                    <button type="button" class="bc-bridge-hot-icon-btn" data-hot-action="edit-set" data-id="${escapeHtml(s.id)}" title="Rediģēt komplektu">✎ Rediģēt</button>
+                    <button type="button" class="bc-bridge-hot-icon-btn danger" data-hot-action="del-set" data-id="${escapeHtml(s.id)}" title="Dzēst komplektu">🗑 Dzēst</button>
+                  </div>
+                </div>
+              </div>
+            `
+          )
+          .join("")
+      : `<div class="bc-bridge-hot-empty">Nav pielāgoto komplektu${cat !== "Visi" || q ? " šim filtram" : ""}.</div>`;
+
+    const itemsHtml = items.length
+      ? items
+          .map(
+            (it) => `
+              <div class="bc-bridge-hot-card" data-hot-item-id="${escapeHtml(it.id)}">
+                <div class="bc-bridge-hot-card-top">
+                  <span class="bc-bridge-search-code">${escapeHtml(it.code)}</span>
+                  <div class="bc-bridge-item-actions">
+                    <span class="bc-bridge-hot-cat-tag">×${escapeHtml(it.defaultQty)}</span>
+                    <span class="bc-bridge-hot-cat-tag">${escapeHtml(it.category)}</span>
+                  </div>
+                </div>
+                <p class="bc-bridge-item-name">${escapeHtml(it.name || it.code)}</p>
+                <div class="bc-bridge-hot-card-actions">
+                  <button type="button" class="bc-bridge-search-pick-btn" data-hot-action="add-item" data-id="${escapeHtml(it.id)}">+ BC (×${escapeHtml(it.defaultQty)})</button>
+                  <div class="bc-bridge-hot-mini-btns">
+                    <button type="button" class="bc-bridge-hot-icon-btn" data-hot-action="edit-item" data-id="${escapeHtml(it.id)}" title="Rediģēt">✎ Rediģēt</button>
+                    <button type="button" class="bc-bridge-hot-icon-btn danger" data-hot-action="del-item" data-id="${escapeHtml(it.id)}" title="Dzēst">🗑 Dzēst</button>
+                  </div>
+                </div>
+              </div>
+            `
+          )
+          .join("")
+      : `<div class="bc-bridge-hot-empty">Nav saglabātu karsto artikulu. Izmantojiet ⭐ pie precēm buferī vai spiediet "+ Jauns artikuls".</div>`;
+
+    return `
+      <div class="bc-bridge-hot-section-title">Pielāgotie komplekti (${sets.length})</div>
+      ${setsHtml}
+      <div class="bc-bridge-hot-section-title">Atsevišķie artikuli (${items.length})</div>
+      ${itemsHtml}
+    `;
+  }
+
+  function renderHotDrawer(sub) {
+    const categories = getHotCategories();
+    if (!categories.includes(state.hotUI.category)) {
+      state.hotUI.category = "Visi";
+    }
+
+    const totalItems = (state.hot.items || []).length;
+    const totalSets = (state.hot.sets || []).length;
+
+    const datalistHtml = `
+      <datalist id="bc-bridge-hot-cat-list">
+        ${categories
+          .filter((c) => c !== "Visi")
+          .map((c) => `<option value="${escapeHtml(c)}"></option>`)
+          .join("")}
+      </datalist>
+    `;
+
+    let itemFormHtml = "";
+    if (state.hotUI.showItemForm) {
+      const editing = state.hotUI.editingItemId
+        ? (state.hot.items || []).find((i) => i.id === state.hotUI.editingItemId)
+        : null;
+      itemFormHtml = `
+        <form class="bc-bridge-hot-form" id="bc-bridge-hot-item-form">
+          <div class="bc-bridge-hot-form-title">${editing ? "Rediģēt karsto artikulu" : "Jauns karstais artikuls"}</div>
+          <div class="bc-bridge-hot-form-row">
+            <input type="text" class="bc-bridge-sub-input" id="bc-bridge-hot-f-code" placeholder="Artikula kods (piem., 70T3550)" value="${escapeHtml(editing ? editing.code : "")}" required>
+            <input type="number" step="0.01" min="0.01" class="bc-bridge-sub-input" id="bc-bridge-hot-f-qty" style="width: 82px !important; flex-shrink: 0 !important;" value="${escapeHtml(editing ? editing.defaultQty : 1)}" title="Noklusējuma daudzums" required>
+          </div>
+          <input type="text" class="bc-bridge-sub-input" id="bc-bridge-hot-f-name" placeholder="Nosaukums" value="${escapeHtml(editing ? editing.name : "")}">
+          <input type="text" class="bc-bridge-sub-input" id="bc-bridge-hot-f-cat" list="bc-bridge-hot-cat-list" placeholder="Kategorija (piem., Eņģes)" value="${escapeHtml(editing ? editing.category : "Vispārīgi")}">
+          <div class="bc-bridge-hot-form-row" style="justify-content: flex-end !important;">
+            <button type="button" class="bc-bridge-hot-btn" id="bc-bridge-hot-f-cancel">Atcelt</button>
+            <button type="submit" class="bc-bridge-hot-btn bc-bridge-hot-btn-primary">Saglabāt</button>
+          </div>
+        </form>
+      `;
+    }
+
+    let setFormHtml = "";
+    if (state.hotUI.showSetForm) {
+      const draft = state.hotUI.setDraft || {
+        name: "",
+        category: "Komplekti",
+        items: [{ code: "", name: "", qty: 1 }]
+      };
+      const rowsHtml = (draft.items || [])
+        .map(
+          (row, idx) => `
+            <div class="bc-bridge-hot-form-row" data-set-row="${idx}">
+              <input type="text" class="bc-bridge-sub-input" data-set-field="code" data-idx="${idx}" placeholder="Kods" value="${escapeHtml(row.code)}" style="flex: 1 1 110px !important;">
+              <input type="text" class="bc-bridge-sub-input" data-set-field="name" data-idx="${idx}" placeholder="Nosaukums" value="${escapeHtml(row.name || "")}" style="flex: 1 1 120px !important;">
+              <input type="number" step="0.01" min="0.01" class="bc-bridge-sub-input" data-set-field="qty" data-idx="${idx}" value="${escapeHtml(row.qty || 1)}" style="width: 60px !important; flex-shrink: 0 !important;">
+              <button type="button" class="bc-bridge-hot-icon-btn danger" data-set-del-row="${idx}" title="Noņemt rindu">✕</button>
+            </div>
+          `
+        )
+        .join("");
+
+      setFormHtml = `
+        <form class="bc-bridge-hot-form" id="bc-bridge-hot-set-form">
+          <div class="bc-bridge-hot-form-title">${state.hotUI.editingSetId ? "Rediģēt komplektu" : "Jauns pielāgotais komplekts"}</div>
+          <div class="bc-bridge-hot-form-row">
+            <input type="text" class="bc-bridge-sub-input" id="bc-bridge-hot-s-name" placeholder="Komplekta nosaukums" value="${escapeHtml(draft.name)}" required>
+            <input type="text" class="bc-bridge-sub-input" id="bc-bridge-hot-s-cat" list="bc-bridge-hot-cat-list" placeholder="Kategorija" value="${escapeHtml(draft.category || "Komplekti")}" style="width: 120px !important; flex-shrink: 0 !important;">
+          </div>
+          ${rowsHtml}
+          <div class="bc-bridge-hot-form-row" style="justify-content: space-between !important;">
+            <button type="button" class="bc-bridge-hot-btn" id="bc-bridge-hot-s-add-row">+ Pievienot rindu</button>
+            <div class="bc-bridge-hot-mini-btns">
+              <button type="button" class="bc-bridge-hot-btn" id="bc-bridge-hot-s-cancel">Atcelt</button>
+              <button type="submit" class="bc-bridge-hot-btn bc-bridge-hot-btn-primary">Saglabāt komplektu</button>
+            </div>
+          </div>
+        </form>
+      `;
+    }
+
+    let importPanelHtml = "";
+    if (state.hotUI.showImportPanel) {
+      importPanelHtml = `
+        <div class="bc-bridge-hot-form" id="bc-bridge-hot-import-panel">
+          <div class="bc-bridge-hot-form-title">Importēt karstos artikulus un komplektus (JSON)</div>
+          <input type="file" accept=".json,application/json" id="bc-bridge-hot-import-file" class="bc-bridge-sub-input" style="padding: 5px !important;">
+          <textarea class="bc-bridge-hot-textarea" id="bc-bridge-hot-import-text" placeholder="Ielīmējiet eksportēto JSON šeit vai augšupielādējiet .json failu...">${escapeHtml(state.hotUI.importText || "")}</textarea>
+          <div class="bc-bridge-hot-form-row" style="justify-content: flex-end !important; flex-wrap: wrap !important;">
+            <button type="button" class="bc-bridge-hot-btn" id="bc-bridge-hot-import-cancel">Atcelt</button>
+            <button type="button" class="bc-bridge-hot-btn bc-bridge-hot-btn-primary" id="bc-bridge-hot-import-merge">Apvienot (Merge)</button>
+            <button type="button" class="bc-bridge-hot-btn" id="bc-bridge-hot-import-replace" style="color: #dc2626 !important; border-color: #fca5a5 !important;">Aizstāt visus</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const pillsHtml = `
+      <div class="bc-bridge-hot-pills">
+        ${categories
+          .map(
+            (c) =>
+              `<button type="button" class="bc-bridge-hot-pill ${state.hotUI.category === c ? "active" : ""}" data-hot-cat="${escapeHtml(c)}">${escapeHtml(c)}</button>`
+          )
+          .join("")}
+      </div>
+    `;
+
+    sub.innerHTML = `
+      <div class="bc-bridge-sub-header">
+        <div class="bc-bridge-sub-title-wrap">
+          <h3 class="bc-bridge-sub-title">Karstie artikuli</h3>
+          <p class="bc-bridge-sub-subtitle">${escapeHtml(String(totalItems))} artikuli · ${escapeHtml(String(totalSets))} komplekti</p>
+        </div>
+        <button type="button" class="bc-bridge-sub-close" id="bc-bridge-sub-close" title="Aizvērt">✕</button>
+      </div>
+      <div class="bc-bridge-sub-body">
+        ${datalistHtml}
+        <div class="bc-bridge-hot-toolbar">
+          <button type="button" class="bc-bridge-hot-btn bc-bridge-hot-btn-primary" id="bc-bridge-hot-new-item">+ Jauns artikuls</button>
+          <button type="button" class="bc-bridge-hot-btn bc-bridge-hot-btn-primary" id="bc-bridge-hot-new-set">+ Jauns komplekts</button>
+          <button type="button" class="bc-bridge-hot-btn" id="bc-bridge-hot-export">Eksportēt JSON</button>
+          <button type="button" class="bc-bridge-hot-btn" id="bc-bridge-hot-import-toggle">Importēt JSON</button>
+        </div>
+
+        ${itemFormHtml}
+        ${setFormHtml}
+        ${importPanelHtml}
+
+        <div class="bc-bridge-sub-search-wrap">
+          <input type="text" class="bc-bridge-sub-input" id="bc-bridge-hot-search" placeholder="Meklēt pēc koda, nosaukuma vai kategorijas..." value="${escapeHtml(state.hotUI.search || "")}" autocomplete="off" spellcheck="false">
+          ${state.hotUI.search ? `<button type="button" class="bc-bridge-sub-search-clear" id="bc-bridge-hot-search-clear">✕</button>` : ""}
+        </div>
+
+        ${pillsHtml}
+
+        <div id="bc-bridge-hot-list-container" style="display: flex !important; flex-direction: column !important; gap: 8px !important;">
+          ${buildHotListsHtml()}
+        </div>
+      </div>
+    `;
+
+    wireHotDrawerEvents(sub);
+  }
+
+  function wireHotDrawerEvents(sub) {
+    document.getElementById("bc-bridge-sub-close")?.addEventListener("click", () => {
+      setActiveTab(state.activeTab);
+    });
+
+    const searchInput = document.getElementById("bc-bridge-hot-search");
+    const listContainer = document.getElementById("bc-bridge-hot-list-container");
+    if (searchInput && listContainer) {
+      searchInput.addEventListener("input", () => {
+        state.hotUI.search = searchInput.value;
+        listContainer.innerHTML = buildHotListsHtml();
+      });
+    }
+
+    document.getElementById("bc-bridge-hot-search-clear")?.addEventListener("click", () => {
+      state.hotUI.search = "";
+      renderHotDrawer(sub);
+    });
+
+    sub.querySelectorAll("[data-hot-cat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.hotUI.category = btn.dataset.hotCat;
+        renderHotDrawer(sub);
+      });
+    });
+
+    document.getElementById("bc-bridge-hot-new-item")?.addEventListener("click", () => {
+      state.hotUI.showItemForm = !state.hotUI.showItemForm;
+      state.hotUI.editingItemId = null;
+      state.hotUI.showSetForm = false;
+      state.hotUI.showImportPanel = false;
+      renderHotDrawer(sub);
+    });
+
+    document.getElementById("bc-bridge-hot-new-set")?.addEventListener("click", () => {
+      state.hotUI.showSetForm = !state.hotUI.showSetForm;
+      state.hotUI.editingSetId = null;
+      state.hotUI.setDraft = {
+        name: "",
+        category: "Komplekti",
+        items: [{ code: "", name: "", qty: 1 }]
+      };
+      state.hotUI.showItemForm = false;
+      state.hotUI.showImportPanel = false;
+      renderHotDrawer(sub);
+    });
+
+    document.getElementById("bc-bridge-hot-export")?.addEventListener("click", () => {
+      const jsonStr = serializeHotExport(state.hot);
+      const blob = new Blob([jsonStr], { type: "application/json;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `bc-helperis-karstie-artikuli-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast("Karstie artikuli eksportēti JSON failā!", "success");
+    });
+
+    document.getElementById("bc-bridge-hot-import-toggle")?.addEventListener("click", () => {
+      state.hotUI.showImportPanel = !state.hotUI.showImportPanel;
+      state.hotUI.showItemForm = false;
+      state.hotUI.showSetForm = false;
+      renderHotDrawer(sub);
+    });
+
+    // Item form events
+    document.getElementById("bc-bridge-hot-f-cancel")?.addEventListener("click", () => {
+      state.hotUI.showItemForm = false;
+      state.hotUI.editingItemId = null;
+      renderHotDrawer(sub);
+    });
+
+    document.getElementById("bc-bridge-hot-item-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const rawCode = document.getElementById("bc-bridge-hot-f-code")?.value || "";
+      const rawQty = document.getElementById("bc-bridge-hot-f-qty")?.value || "1";
+      const rawName = document.getElementById("bc-bridge-hot-f-name")?.value || "";
+      const rawCat = document.getElementById("bc-bridge-hot-f-cat")?.value || "Vispārīgi";
+
+      const norm = normalizeHotItem(
+        {
+          id: state.hotUI.editingItemId || undefined,
+          code: rawCode,
+          name: rawName,
+          defaultQty: rawQty,
+          category: rawCat
+        },
+        { ensureId: true, ensureCreatedAt: true }
+      );
+
+      if (!norm) {
+        showToast("Lūdzu, ievadiet derīgu artikula kodu!", "warn");
+        return;
+      }
+
+      const nextItems = (state.hot.items || []).map((it) => ({ ...it }));
+      if (state.hotUI.editingItemId) {
+        const idx = nextItems.findIndex((i) => i.id === state.hotUI.editingItemId);
+        if (idx >= 0) {
+          nextItems[idx] = { ...nextItems[idx], ...norm };
+        } else {
+          nextItems.push(norm);
+        }
+      } else {
+        const dupIdx = nextItems.findIndex(
+          (i) => (i.code || "").toUpperCase() === norm.code.toUpperCase()
+        );
+        if (dupIdx >= 0) {
+          nextItems[dupIdx] = {
+            ...nextItems[dupIdx],
+            name: norm.name,
+            defaultQty: norm.defaultQty,
+            category: norm.category
+          };
+        } else {
+          nextItems.push(norm);
+        }
+      }
+
+      await saveHotStorage({ items: nextItems, sets: state.hot.sets });
+      state.hotUI.showItemForm = false;
+      state.hotUI.editingItemId = null;
+      if (state.drawerOpen) renderDrawerList();
+      renderHotDrawer(sub);
+      showToast(`Saglabāts karstais artikuls: ${norm.code}`, "success");
+    });
+
+    // Set form events
+    const syncSetDraftFromDom = () => {
+      if (!state.hotUI.setDraft) return;
+      state.hotUI.setDraft.name = document.getElementById("bc-bridge-hot-s-name")?.value || "";
+      state.hotUI.setDraft.category = document.getElementById("bc-bridge-hot-s-cat")?.value || "Komplekti";
+      const rows = [];
+      sub.querySelectorAll("[data-set-row]").forEach((rowEl) => {
+        const code = rowEl.querySelector('[data-set-field="code"]')?.value || "";
+        const name = rowEl.querySelector('[data-set-field="name"]')?.value || "";
+        const qty = rowEl.querySelector('[data-set-field="qty"]')?.value || "1";
+        rows.push({ code, name, qty });
+      });
+      state.hotUI.setDraft.items = rows;
+    };
+
+    document.getElementById("bc-bridge-hot-s-add-row")?.addEventListener("click", () => {
+      syncSetDraftFromDom();
+      state.hotUI.setDraft.items.push({ code: "", name: "", qty: 1 });
+      renderHotDrawer(sub);
+    });
+
+    sub.querySelectorAll("[data-set-del-row]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        syncSetDraftFromDom();
+        const idx = Number(btn.dataset.setDelRow);
+        if (state.hotUI.setDraft.items.length <= 1) {
+          state.hotUI.setDraft.items = [{ code: "", name: "", qty: 1 }];
+        } else {
+          state.hotUI.setDraft.items.splice(idx, 1);
+        }
+        renderHotDrawer(sub);
+      });
+    });
+
+    document.getElementById("bc-bridge-hot-s-cancel")?.addEventListener("click", () => {
+      state.hotUI.showSetForm = false;
+      state.hotUI.editingSetId = null;
+      state.hotUI.setDraft = null;
+      renderHotDrawer(sub);
+    });
+
+    document.getElementById("bc-bridge-hot-set-form")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      syncSetDraftFromDom();
+      const draft = state.hotUI.setDraft;
+      const normSet = normalizeHotSet(
+        {
+          id: state.hotUI.editingSetId || undefined,
+          name: draft.name,
+          category: draft.category,
+          items: draft.items
+        },
+        { ensureId: true, ensureCreatedAt: true }
+      );
+
+      if (!normSet) {
+        showToast("Norādiet komplekta nosaukumu un vismaz vienu derīgu artikulu ar daudzumu > 0!", "warn");
+        return;
+      }
+
+      const nextSets = (state.hot.sets || []).map((s) => ({
+        ...s,
+        items: (s.items || []).map((si) => ({ ...si }))
+      }));
+
+      if (state.hotUI.editingSetId) {
+        const idx = nextSets.findIndex((s) => s.id === state.hotUI.editingSetId);
+        if (idx >= 0) nextSets[idx] = { ...nextSets[idx], ...normSet };
+        else nextSets.push(normSet);
+      } else {
+        nextSets.push(normSet);
+      }
+
+      await saveHotStorage({ items: state.hot.items, sets: nextSets });
+      state.hotUI.showSetForm = false;
+      state.hotUI.editingSetId = null;
+      state.hotUI.setDraft = null;
+      renderHotDrawer(sub);
+      showToast(`Saglabāts komplekts: ${normSet.name}`, "success");
+    });
+
+    // Import events
+    const importTextEl = document.getElementById("bc-bridge-hot-import-text");
+    const importFileEl = document.getElementById("bc-bridge-hot-import-file");
+
+    if (importTextEl) {
+      importTextEl.addEventListener("input", () => {
+        state.hotUI.importText = importTextEl.value;
+      });
+    }
+
+    if (importFileEl) {
+      importFileEl.addEventListener("change", async () => {
+        const file = importFileEl.files && importFileEl.files[0];
+        if (!file) return;
+        try {
+          const text = await file.text();
+          state.hotUI.importText = text;
+          if (importTextEl) importTextEl.value = text;
+        } catch (err) {
+          showToast("Neizdevās nolasīt JSON failu.", "warn");
+        }
+      });
+    }
+
+    document.getElementById("bc-bridge-hot-import-cancel")?.addEventListener("click", () => {
+      state.hotUI.showImportPanel = false;
+      state.hotUI.importText = "";
+      renderHotDrawer(sub);
+    });
+
+    const runImport = async (mode) => {
+      const raw = importTextEl ? importTextEl.value : state.hotUI.importText;
+      const parsed = parseHotImport(raw);
+      if (!parsed.ok) {
+        showToast(parsed.error || "Nederīgs JSON imports.", "warn");
+        return;
+      }
+      if (mode === "replace" && (state.hot.items.length > 0 || state.hot.sets.length > 0)) {
+        if (!confirm("Vai tiešām aizstāt visus esošos karstos artikulus un komplektus?")) return;
+      }
+      const merged = mergeHotStates(state.hot, parsed, mode);
+      await saveHotStorage(merged);
+      state.hotUI.showImportPanel = false;
+      state.hotUI.importText = "";
+      if (state.drawerOpen) renderDrawerList();
+      renderHotDrawer(sub);
+      const warnNote = parsed.warnings.length ? ` (${parsed.warnings.length} brīdinājumi)` : "";
+      showToast(
+        `Importēti ${parsed.items.length} artikuli un ${parsed.sets.length} komplekti${warnNote}!`,
+        "success"
+      );
+    };
+
+    document.getElementById("bc-bridge-hot-import-merge")?.addEventListener("click", () => runImport("merge"));
+    document.getElementById("bc-bridge-hot-import-replace")?.addEventListener("click", () => runImport("replace"));
+
+    // List card actions (delegation)
+    if (listContainer) {
+      listContainer.addEventListener("click", async (e) => {
+        const btn = e.target.closest("[data-hot-action]");
+        if (!btn) return;
+        const action = btn.dataset.hotAction;
+        const id = btn.dataset.id;
+
+        if (action === "add-item") {
+          const it = (state.hot.items || []).find((i) => i.id === id);
+          if (it) addItemToBuffer(it.code, it.name || it.code, it.defaultQty, "");
+          return;
+        }
+        if (action === "edit-item") {
+          const it = (state.hot.items || []).find((i) => i.id === id);
+          if (!it) return;
+          state.hotUI.showItemForm = true;
+          state.hotUI.editingItemId = it.id;
+          state.hotUI.showSetForm = false;
+          state.hotUI.showImportPanel = false;
+          renderHotDrawer(sub);
+          return;
+        }
+        if (action === "del-item") {
+          const nextItems = (state.hot.items || []).filter((i) => i.id !== id);
+          await saveHotStorage({ items: nextItems, sets: state.hot.sets });
+          if (state.drawerOpen) renderDrawerList();
+          renderHotDrawer(sub);
+          showToast("Karstais artikuls dzēsts.", "info");
+          return;
+        }
+        if (action === "add-set") {
+          const s = (state.hot.sets || []).find((x) => x.id === id);
+          if (s) addCustomSetToBuffer(s);
+          return;
+        }
+        if (action === "edit-set") {
+          const s = (state.hot.sets || []).find((x) => x.id === id);
+          if (!s) return;
+          state.hotUI.showSetForm = true;
+          state.hotUI.editingSetId = s.id;
+          state.hotUI.setDraft = {
+            name: s.name,
+            category: s.category,
+            items: (s.items || []).map((si) => ({ ...si }))
+          };
+          state.hotUI.showItemForm = false;
+          state.hotUI.showImportPanel = false;
+          renderHotDrawer(sub);
+          return;
+        }
+        if (action === "del-set") {
+          const nextSets = (state.hot.sets || []).filter((x) => x.id !== id);
+          await saveHotStorage({ items: state.hot.items, sets: nextSets });
+          renderHotDrawer(sub);
+          showToast("Komplekts dzēsts.", "info");
+        }
+      });
+    }
   }
 
   // --------------------------------------------------------------------------
@@ -1318,14 +2892,7 @@
   }
 
   function formatTabCardTitle(title) {
-    if (!title) return "Business Central pasūtījums";
-    return title
-      .replace(/\s*·\s*Dynamics 365 Business Central\s*/gi, "")
-      .replace(/\s*-\s*Dynamics 365 Business Central\s*/gi, "")
-      .replace(/\s*\|\s*Dynamics 365 Business Central\s*/gi, "")
-      .replace(/\s*Dynamics 365 Business Central\s*/gi, "")
-      .replace(/^\s*(pārdošanas pasūtījums|pirkuma pasūtījums|sales order|purchase order)\s*[-–—:]*\s*/gi, "")
-      .trim() || "Business Central pasūtījums";
+    return cleanBCTabTitle(title);
   }
 
   function openTabModal(tabs) {
@@ -1461,40 +3028,7 @@
   // Clipboard Formatting & Copy
   // --------------------------------------------------------------------------
   function formatRowsForBC() {
-    const preset = state.settings.formatPreset || "amf_std";
-    const customTpl = state.settings.customTemplate || "Prece\t{No}\t{Qty}";
-
-    const lines = state.buffer.map((item) => {
-      const code = (item.code || "").trim();
-      const rawQty = item.qty !== undefined && item.qty !== null ? item.qty : 1;
-      // Business Central Latvian locale expects comma (,) for decimals e.g. 0,5 or 21
-      const qty = String(rawQty).replace(".", ",");
-      const name = item.name || "";
-      const price = item.price || "";
-
-      if (preset === "amf_std" || preset === "lv_std") {
-        // Prece [TAB] Artikuls [TAB] Pasūtītais daudzums
-        return `Prece\t${code}\t${qty}`;
-      } else if (preset === "compact") {
-        // Artikuls [TAB] Pasūtītais daudzums
-        return `${code}\t${qty}`;
-      } else if (preset === "en_std") {
-        // Standarta BC pilnais izkārtojums: Tips -> [PVN] -> Nr. -> [Vienības] -> [Apraksts] -> Pasūtītais daudzums
-        return `Prece\t\t${code}\t\t\t${qty}`;
-      } else if (preset === "custom") {
-        return customTpl
-          .replace(/\{Type\}/g, "Prece")
-          .replace(/\{No\}/g, code)
-          .replace(/\{Qty\}/g, qty)
-          .replace(/\{Price\}/g, price)
-          .replace(/\{Name\}/g, name)
-          .replace(/\\t/g, "\t");
-      }
-      return `Prece\t${code}\t${qty}`;
-    });
-
-    // Excel clipboard format: lines ending with \r\n
-    return lines.join("\r\n") + "\r\n";
+    return sharedFormatRowsForBC(state.buffer, state.settings);
   }
 
   async function copyRowsToClipboard(showFeedback = true) {
@@ -1544,10 +3078,11 @@
     // Include UTF-8 BOM so Excel opens Latvian letters (ā, č, ē, etc.) perfectly
     let csvContent = "\uFEFFArtikuls;Nosaukums;Daudzums;Cena;Pievienots\r\n";
     state.buffer.forEach((i) => {
+      const qtyStr = String(i.qty !== undefined && i.qty !== null ? i.qty : 1).replace(".", ",");
       const line = [
         `"${(i.code || "").replace(/"/g, '""')}"`,
         `"${(i.name || "").replace(/"/g, '""')}"`,
-        i.qty || 1,
+        qtyStr,
         `"${(i.price || "").replace(/"/g, '""')}"`,
         `"${i.addedAt || ""}"`
       ].join(";");
@@ -1560,7 +3095,7 @@
     link.href = url;
     link.download = `eAMF_pasutijums_${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 
     showToast("CSV fails sagatavots un lejupielādēts", "success");
   }
@@ -1693,6 +3228,11 @@
   // Update Checker (GitHub Releases)
   // --------------------------------------------------------------------------
   async function checkForUpdates(force = false) {
+    if (!isExtensionContextValid()) {
+      if (force) showToast("Paplašinājums tika atjaunināts — lūdzu, atsvaidziniet lapu (F5).", "warn");
+      return;
+    }
+
     try {
       const now = Date.now();
       const data = await chrome.storage.local.get(["bc_update_check"]);
@@ -1707,15 +3247,22 @@
         return;
       }
 
-      const resp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
-        headers: { "Accept": "application/vnd.github.v3+json" }
+      const bgRes = await new Promise((resolve) => {
+        chrome.runtime.sendMessage({ action: "CHECK_UPDATES", repo: GITHUB_REPO }, (response) => {
+          if (chrome.runtime.lastError) {
+            resolve({ success: false, error: chrome.runtime.lastError.message });
+            return;
+          }
+          resolve(response || { success: false, error: "Nav atbildes no fona servisa" });
+        });
       });
-      if (!resp.ok) {
+
+      if (!bgRes.success || !bgRes.release) {
         if (force) showToast("Neizdevās sazināties ar GitHub.", "warn");
         return;
       }
 
-      const release = await resp.json();
+      const release = bgRes.release;
       const latestTag = release.tag_name || "";
       const cleanLatest = latestTag.replace(/^v/, "").trim();
       const cleanCurrent = CURRENT_VERSION.replace(/^v/, "").trim();
@@ -1774,22 +3321,6 @@
     }
   }
 
-  function isNewerVersion(latestTag, currentVer) {
-    if (!latestTag || !currentVer) return false;
-    const cleanLatest = latestTag.replace(/^v/, "").trim();
-    const cleanCurrent = currentVer.replace(/^v/, "").trim();
-    const p1 = cleanLatest.split(".").map((n) => parseInt(n, 10) || 0);
-    const p2 = cleanCurrent.split(".").map((n) => parseInt(n, 10) || 0);
-    const len = Math.max(p1.length, p2.length);
-    for (let i = 0; i < len; i++) {
-      const n1 = p1[i] || 0;
-      const n2 = p2[i] || 0;
-      if (n1 > n2) return true;
-      if (n1 < n2) return false;
-    }
-    return false;
-  }
-
   function showUpdateNotification(info) {
     const drawer = document.getElementById("bc-bridge-drawer");
     if (!drawer || document.getElementById("bc-bridge-update-banner")) return;
@@ -1822,7 +3353,13 @@
   // --------------------------------------------------------------------------
   // Toast Feedback System
   // --------------------------------------------------------------------------
+  let toastHideTimer = null;
+  let toastRemoveTimer = null;
+
   function showToast(message, type = "info") {
+    if (toastHideTimer) clearTimeout(toastHideTimer);
+    if (toastRemoveTimer) clearTimeout(toastRemoveTimer);
+
     const existing = document.querySelector(".bc-bridge-toast");
     if (existing) existing.remove();
 
@@ -1832,22 +3369,12 @@
     document.body.appendChild(toast);
 
     const displayDuration = message.includes("\n") ? 6000 : 3500;
-    setTimeout(() => {
+    toastHideTimer = setTimeout(() => {
       toast.style.transition = "opacity 0.3s ease, transform 0.3s ease";
       toast.style.opacity = "0";
       toast.style.transform = "translateY(15px)";
-      setTimeout(() => toast.remove(), 300);
+      toastRemoveTimer = setTimeout(() => toast.remove(), 300);
     }, displayDuration);
-  }
-
-  function escapeHtml(str) {
-    if (!str) return "";
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#039;");
   }
 
   // Run on page load

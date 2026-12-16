@@ -20,6 +20,8 @@ jobs:
         run: |
           zip -r BC-helperis.zip \
             manifest.json \
+            shared.js \
+            drawer-catalog.js \
             content.js \
             background.js \
             popup.html \

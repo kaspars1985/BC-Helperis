@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "BC helperis",
-  "version": "1.4.0",
+  "version": "2.0.0",
   "description": "Ērts palīgs AM Furnitūra komandai: ātra preču un daudzumu atlase no eamf.lv ievietošanai Business Central.",
   "permissions": [
     "storage",
@@ -21,6 +21,8 @@
         "*://*.eamf.lv/*"
       ],
       "js": [
+        "shared.js",
+        "drawer-catalog.js",
         "content.js"
       ],
       "css": [

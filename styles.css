@@ -29,6 +29,8 @@
    -------------------------------------------------------------------------- */
 #bc-bridge-drawer,
 #bc-bridge-drawer-container,
+#bc-bridge-side-tabs,
+#bc-bridge-subdrawer,
 #bc-bridge-modal-overlay,
 #bc-bridge-settings-overlay,
 .bc-bridge-floating-widget,
@@ -42,14 +44,21 @@
 }
 
 #bc-bridge-drawer *,
+#bc-bridge-side-tabs *,
+#bc-bridge-subdrawer *,
 #bc-bridge-modal-overlay *,
 #bc-bridge-settings-overlay *,
 .bc-bridge-floating-widget * {
   box-sizing: border-box !important;
 }
 
-/* Reset buttons inside drawer and modal so Magento styles don't stretch them */
+/* Reset buttons and form controls inside drawer, side-tabs, subdrawer, and modal so Magento styles don't stretch them */
 #bc-bridge-drawer button,
+#bc-bridge-side-tabs button,
+#bc-bridge-subdrawer button,
+#bc-bridge-subdrawer input,
+#bc-bridge-subdrawer select,
+#bc-bridge-subdrawer textarea,
 #bc-bridge-modal-overlay button,
 #bc-bridge-settings-overlay button {
   min-width: 0 !important;
@@ -59,6 +68,14 @@
   letter-spacing: normal !important;
   box-shadow: none !important;
   outline: none !important;
+  font-family: var(--bc-font) !important;
+}
+
+#bc-bridge-drawer button,
+#bc-bridge-side-tabs button,
+#bc-bridge-subdrawer button,
+#bc-bridge-modal-overlay button,
+#bc-bridge-settings-overlay button {
   cursor: pointer !important;
 }
 
@@ -363,6 +380,10 @@
   border: 2px solid #ffffff !important;
 }
 
+.bc-bridge-badge-counter.is-empty {
+  display: none !important;
+}
+
 .bc-bridge-badge-text {
   font-size: 13px !important;
   font-weight: 700 !important;
@@ -600,6 +621,50 @@
   box-shadow: 0 0 0 2px rgba(255, 85, 1, 0.2) !important;
 }
 
+#bc-bridge-drawer .bc-bridge-item-actions,
+#bc-bridge-subdrawer .bc-bridge-item-actions {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  flex-shrink: 0 !important;
+}
+
+#bc-bridge-drawer .bc-bridge-pin-btn {
+  width: 20px !important;
+  height: 18px !important;
+  min-width: 20px !important;
+  max-width: 20px !important;
+  min-height: 18px !important;
+  max-height: 18px !important;
+  flex: 0 0 20px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  cursor: pointer !important;
+  color: #cbd5e1 !important;
+  filter: grayscale(100%) opacity(0.55) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-size: 12px !important;
+  line-height: 1 !important;
+  border-radius: 4px !important;
+  transition: all 0.15s !important;
+}
+
+#bc-bridge-drawer .bc-bridge-pin-btn:hover {
+  filter: grayscale(0%) opacity(0.95) !important;
+  background: #fff7ed !important;
+  transform: scale(1.1) !important;
+}
+
+#bc-bridge-drawer .bc-bridge-pin-btn.is-pinned {
+  filter: grayscale(0%) opacity(1) !important;
+  background: #ffedd5 !important;
+  box-shadow: inset 0 0 0 1px #fdba74 !important;
+}
+
 .bc-bridge-item-delete {
   width: 18px !important;
   height: 18px !important;
@@ -628,7 +693,8 @@
   background: #fee2e2 !important;
 }
 
-.bc-bridge-item-name {
+.bc-bridge-item-name,
+#bc-bridge-subdrawer .bc-bridge-item-name {
   font-size: 11.5px !important;
   color: #334155 !important;
   line-height: 1.25 !important;
@@ -675,7 +741,8 @@
 }
 
 /* Quantity Spinner - Protected against Magento CSS stretching */
-.bc-bridge-qty-controls {
+.bc-bridge-qty-controls,
+#bc-bridge-subdrawer .bc-bridge-qty-controls {
   display: inline-flex !important;
   align-items: center !important;
   gap: 0 !important;
@@ -687,7 +754,8 @@
   height: 22px !important;
 }
 
-.bc-bridge-qty-btn {
+.bc-bridge-qty-btn,
+#bc-bridge-subdrawer .bc-bridge-qty-btn {
   width: 22px !important;
   min-width: 22px !important;
   max-width: 22px !important;
@@ -712,12 +780,14 @@
   user-select: none !important;
 }
 
-.bc-bridge-qty-btn:hover {
+.bc-bridge-qty-btn:hover,
+#bc-bridge-subdrawer .bc-bridge-qty-btn:hover {
   background: #e2e8f0 !important;
   color: #0f172a !important;
 }
 
-.bc-bridge-qty-input {
+.bc-bridge-qty-input,
+#bc-bridge-subdrawer .bc-bridge-qty-input {
   width: 36px !important;
   min-width: 36px !important;
   max-width: 36px !important;
@@ -741,12 +811,15 @@
 }
 
 .bc-bridge-qty-input::-webkit-outer-spin-button,
-.bc-bridge-qty-input::-webkit-inner-spin-button {
+.bc-bridge-qty-input::-webkit-inner-spin-button,
+#bc-bridge-subdrawer .bc-bridge-qty-input::-webkit-outer-spin-button,
+#bc-bridge-subdrawer .bc-bridge-qty-input::-webkit-inner-spin-button {
   -webkit-appearance: none !important;
   margin: 0 !important;
 }
 
-.bc-bridge-qty-input:focus {
+.bc-bridge-qty-input:focus,
+#bc-bridge-subdrawer .bc-bridge-qty-input:focus {
   border-color: var(--bc-primary) !important;
 }
 
@@ -980,7 +1053,7 @@
   bottom: 0 !important;
   background: rgba(15, 23, 42, 0.6) !important;
   backdrop-filter: blur(4px) !important;
-  z-index: 2147483648 !important;
+  z-index: 2147483647 !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -1270,5 +1343,871 @@
   margin-top: 2px !important;
   line-height: 1.3 !important;
 }
+
+/* --------------------------------------------------------------------------
+   7. Side Tabs (#bc-bridge-side-tabs) & Left Sub-Drawer (#bc-bridge-subdrawer)
+   -------------------------------------------------------------------------- */
+#bc-bridge-side-tabs {
+  position: fixed !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  right: 440px !important;
+  height: 100vh !important;
+  width: 70px !important;
+  z-index: 2147483646 !important;
+  display: flex !important;
+  flex-direction: row-reverse !important;
+  align-items: stretch !important;
+  gap: 2px !important;
+  background: transparent !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translateX(480px) !important;
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.25s ease, visibility 0.25s, right 0.25s cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+#bc-bridge-side-tabs.active {
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  transform: translateX(0) !important;
+}
+
+#bc-bridge-side-tabs .bc-bridge-tabs-inner {
+  width: 34px !important;
+  height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 2px !important;
+  overflow: hidden !important;
+  background: transparent !important;
+  flex-shrink: 0 !important;
+}
+
+#bc-bridge-side-tabs .bc-bridge-tabs-outer {
+  width: 34px !important;
+  height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  background: transparent !important;
+  flex-shrink: 0 !important;
+}
+
+#bc-bridge-side-tabs .bc-bridge-side-tab-inner {
+  flex: 1 1 0 !important;
+  width: 100% !important;
+  min-height: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 8px 2px !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: linear-gradient(135deg, #ff5501, #e64c00) !important;
+  color: #ffffff !important;
+  cursor: pointer !important;
+  user-select: none !important;
+  position: relative !important;
+  transform: skewY(-14deg) !important;
+  box-shadow: -2px 0 8px rgba(0, 0, 0, 0.16) !important;
+  transition: background 0.15s ease, filter 0.15s ease, box-shadow 0.15s ease !important;
+}
+
+#bc-bridge-side-tabs .bc-bridge-side-tab-inner:first-child {
+  margin-top: -10px !important;
+  padding-top: 14px !important;
+}
+
+#bc-bridge-side-tabs .bc-bridge-side-tab-inner:last-child {
+  margin-bottom: -10px !important;
+  padding-bottom: 14px !important;
+}
+
+#bc-bridge-side-tabs .bc-bridge-side-tab-inner:hover {
+  background: linear-gradient(135deg, #ff661a, #cc4400) !important;
+  filter: brightness(1.06) !important;
+}
+
+#bc-bridge-side-tabs .bc-bridge-side-tab-inner.active {
+  background: linear-gradient(135deg, #cc4400, #9a3412) !important;
+  box-shadow: inset 4px 0 0 #ffffff, -3px 0 10px rgba(0, 0, 0, 0.25) !important;
+}
+
+#bc-bridge-side-tabs .bc-bridge-side-tab-inner .bc-bridge-side-tab-label {
+  writing-mode: vertical-rl !important;
+  transform: skewY(14deg) rotate(180deg) !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.4px !important;
+  color: #ffffff !important;
+  white-space: nowrap !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.22) !important;
+  pointer-events: none !important;
+}
+
+#bc-bridge-side-tabs .bc-bridge-side-tab-outer {
+  flex: 1 1 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 12px !important;
+  padding: 12px 2px !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: linear-gradient(135deg, #ff5501, #e64c00) !important;
+  color: #ffffff !important;
+  cursor: pointer !important;
+  user-select: none !important;
+  position: relative !important;
+  overflow: hidden !important;
+  box-shadow: -3px 0 10px rgba(0, 0, 0, 0.18) !important;
+  transition: background 0.15s ease, filter 0.15s ease, box-shadow 0.15s ease !important;
+}
+
+#bc-bridge-side-tabs .bc-bridge-side-tab-outer:hover {
+  background: linear-gradient(135deg, #ff661a, #cc4400) !important;
+  filter: brightness(1.06) !important;
+}
+
+#bc-bridge-side-tabs .bc-bridge-side-tab-outer.active {
+  background: linear-gradient(135deg, #cc4400, #9a3412) !important;
+  box-shadow: inset 4px 0 0 #ffffff, -4px 0 12px rgba(0, 0, 0, 0.28) !important;
+}
+
+#bc-bridge-side-tabs .bc-bridge-side-tab-accent {
+  width: 18px !important;
+  height: 5px !important;
+  background: rgba(255, 255, 255, 0.85) !important;
+  transform: skewX(-14deg) !important;
+  border-radius: 1px !important;
+  flex-shrink: 0 !important;
+  pointer-events: none !important;
+}
+
+#bc-bridge-side-tabs .bc-bridge-side-tab-outer .bc-bridge-side-tab-label {
+  writing-mode: vertical-rl !important;
+  transform: rotate(180deg) !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.6px !important;
+  color: #ffffff !important;
+  white-space: nowrap !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.22) !important;
+  pointer-events: none !important;
+}
+
+/* Left-Opening Sub-Drawer */
+#bc-bridge-subdrawer {
+  position: fixed !important;
+  top: 0 !important;
+  bottom: 0 !important;
+  right: 512px !important;
+  width: 450px !important;
+  max-width: calc(100vw - 516px) !important;
+  height: 100vh !important;
+  background: #ffffff !important;
+  border-left: 1px solid #cbd5e1 !important;
+  border-right: 1px solid #cbd5e1 !important;
+  box-shadow: -8px 0 30px rgba(0, 0, 0, 0.22) !important;
+  z-index: 2147483646 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translateX(480px) !important;
+  transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease, visibility 0.22s !important;
+}
+
+#bc-bridge-subdrawer.active {
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  transform: translateX(0) !important;
+}
+
+@media (max-width: 960px) {
+  #bc-bridge-subdrawer.active {
+    right: 0 !important;
+    width: min(450px, calc(100vw - 74px)) !important;
+    max-width: none !important;
+    z-index: 2147483647 !important;
+  }
+
+  #bc-bridge-side-tabs.has-subdrawer-open {
+    right: min(450px, calc(100vw - 74px)) !important;
+    z-index: 2147483647 !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   8. Sub-Drawer Header, Configurator & ORGA-LINE UI
+   -------------------------------------------------------------------------- */
+#bc-bridge-subdrawer .bc-bridge-sub-header {
+  padding: 12px 14px !important;
+  background: #f8fafc !important;
+  border-bottom: 1px solid #cbd5e1 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  flex-shrink: 0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-sub-title-wrap {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 2px !important;
+  min-width: 0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-sub-title {
+  font-size: 15px !important;
+  font-weight: 800 !important;
+  color: #0f172a !important;
+  margin: 0 !important;
+  line-height: 1.2 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-sub-subtitle {
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  color: #64748b !important;
+  margin: 0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-sub-close {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  max-width: 28px !important;
+  padding: 0 !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 6px !important;
+  background: #ffffff !important;
+  color: #475569 !important;
+  font-size: 14px !important;
+  font-weight: 700 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+  transition: all 0.15s ease !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-sub-close:hover {
+  background: #fee2e2 !important;
+  color: #dc2626 !important;
+  border-color: #fca5a5 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-sub-body {
+  flex: 1 1 auto !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  padding: 12px 14px !important;
+  background: #f8fafc !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 10px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-sub-search-wrap {
+  position: relative !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-sub-input {
+  width: 100% !important;
+  height: 32px !important;
+  padding: 0 10px !important;
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 6px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-sub-input:focus {
+  border-color: #ff5501 !important;
+  box-shadow: 0 0 0 2px rgba(255, 85, 1, 0.18) !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-sub-search-clear {
+  height: 32px !important;
+  padding: 0 9px !important;
+  background: #e2e8f0 !important;
+  color: #334155 !important;
+  border: none !important;
+  border-radius: 6px !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  flex-shrink: 0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-sub-search-clear:hover {
+  background: #cbd5e1 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-search-results {
+  background: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 8px !important;
+  max-height: 210px !important;
+  overflow-y: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08) !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-search-row {
+  padding: 7px 10px !important;
+  border-bottom: 1px solid #f1f5f9 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  background: #ffffff !important;
+  text-align: left !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-search-row:last-child {
+  border-bottom: none !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-search-row:hover {
+  background: #fff7ed !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-search-row-info {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 2px !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-search-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-size: 11.5px !important;
+  font-weight: 700 !important;
+  color: #cc4400 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-search-name {
+  font-size: 11px !important;
+  color: #334155 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-search-pick-btn {
+  padding: 4px 8px !important;
+  background: #ff5501 !important;
+  color: #ffffff !important;
+  border: none !important;
+  border-radius: 5px !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  flex-shrink: 0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-search-pick-btn:hover {
+  background: #e64c00 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-seg-tabs {
+  display: flex !important;
+  gap: 6px !important;
+  background: #e2e8f0 !important;
+  padding: 3px !important;
+  border-radius: 7px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-seg-tab {
+  flex: 1 1 0 !important;
+  padding: 6px 8px !important;
+  border: none !important;
+  border-radius: 5px !important;
+  background: transparent !important;
+  color: #475569 !important;
+  font-size: 11.5px !important;
+  font-weight: 700 !important;
+  text-align: center !important;
+  transition: all 0.15s ease !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-seg-tab.active {
+  background: #ffffff !important;
+  color: #cc4400 !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1) !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-cfg-section {
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 8px !important;
+  padding: 9px 10px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 6px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-cfg-label {
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  color: #475569 !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.4px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-cfg-grid {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 5px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-cfg-btn {
+  padding: 5px 8px !important;
+  background: #f8fafc !important;
+  color: #1e293b !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 6px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  text-align: left !important;
+  transition: all 0.12s ease !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-cfg-btn:hover {
+  border-color: #ff5501 !important;
+  background: #fff5f0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-cfg-btn.active {
+  background: #fff5f0 !important;
+  color: #cc4400 !important;
+  border-color: #ff5501 !important;
+  box-shadow: inset 0 0 0 1px #ff5501 !important;
+  font-weight: 700 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-cfg-type-btn {
+  flex: 1 1 calc(50% - 5px) !important;
+  min-width: 140px !important;
+  justify-content: flex-start !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-color-swatch {
+  width: 14px !important;
+  height: 14px !important;
+  min-width: 14px !important;
+  border-radius: 50% !important;
+  border: 1px solid rgba(15, 23, 42, 0.28) !important;
+  display: inline-block !important;
+  flex-shrink: 0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-load-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  flex-wrap: wrap !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-load-btn {
+  padding: 6px 12px !important;
+  border-radius: 6px !important;
+  border: 1.5px solid #cbd5e1 !important;
+  background: #f8fafc !important;
+  color: #334155 !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  transition: all 0.15s ease !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-load-btn:hover:not(:disabled) {
+  border-color: #ff5501 !important;
+  color: #cc4400 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-load-btn.active {
+  background: linear-gradient(135deg, #ff5501, #e64c00) !important;
+  border-color: #cc4400 !important;
+  color: #ffffff !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-load-btn.locked-default {
+  background: #fff7ed !important;
+  border-color: #fb923c !important;
+  color: #9a3412 !important;
+  cursor: default !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-load-btn:disabled:not(.locked-default) {
+  background: #f1f5f9 !important;
+  border-color: #e2e8f0 !important;
+  color: #94a3b8 !important;
+  cursor: not-allowed !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-load-note {
+  font-size: 11px !important;
+  color: #64748b !important;
+  font-weight: 500 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-cfg-action-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-cfg-add-btn {
+  flex: 1 1 auto !important;
+  padding: 9px 12px !important;
+  background: linear-gradient(135deg, #ff5501, #e64c00) !important;
+  color: #ffffff !important;
+  border: none !important;
+  border-radius: 7px !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+  box-shadow: 0 2px 6px rgba(255, 85, 1, 0.3) !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-cfg-add-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #ff661a, #cc4400) !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-cfg-add-btn:disabled {
+  background: #cbd5e1 !important;
+  color: #64748b !important;
+  cursor: not-allowed !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-preview-box {
+  background: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 8px !important;
+  padding: 9px 10px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 6px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-preview-head {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+  flex-wrap: wrap !important;
+  padding-bottom: 5px !important;
+  border-bottom: 1px solid #f1f5f9 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-preview-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-size: 12.5px !important;
+  font-weight: 800 !important;
+  color: #cc4400 !important;
+  background: #fff5f0 !important;
+  border: 1px solid #ffd0b8 !important;
+  padding: 2px 6px !important;
+  border-radius: 4px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-preview-meta {
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  color: #475569 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-preview-list {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 4px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-preview-row {
+  display: flex !important;
+  align-items: baseline !important;
+  gap: 6px !important;
+  font-size: 11px !important;
+  line-height: 1.35 !important;
+  color: #1e293b !important;
+  padding: 3px 4px !important;
+  border-radius: 4px !important;
+  background: #f8fafc !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-preview-qty {
+  font-weight: 800 !important;
+  color: #ff5501 !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-preview-sku {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-weight: 700 !important;
+  color: #0f172a !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-preview-name {
+  color: #475569 !important;
+  word-break: break-word !important;
+}
+
+/* ORGA-LINE Cards */
+#bc-bridge-subdrawer .bc-bridge-orga-group {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 5px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-orga-group-title {
+  font-size: 11.5px !important;
+  font-weight: 800 !important;
+  color: #334155 !important;
+  padding: 4px 2px 2px !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-orga-card {
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 6px !important;
+  padding: 7px 9px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 5px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-orga-top {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-orga-bottom {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+}
+
+/* --------------------------------------------------------------------------
+   9. Karstie Artikuli (Hot Items & Custom Sets) UI
+   -------------------------------------------------------------------------- */
+#bc-bridge-subdrawer .bc-bridge-hot-toolbar {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-btn {
+  padding: 6px 9px !important;
+  border-radius: 6px !important;
+  border: 1px solid #cbd5e1 !important;
+  background: #ffffff !important;
+  color: #1e293b !important;
+  font-size: 11.5px !important;
+  font-weight: 700 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  transition: all 0.15s ease !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-btn:hover {
+  background: #f1f5f9 !important;
+  border-color: #94a3b8 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-btn-primary {
+  background: linear-gradient(135deg, #ff5501, #e64c00) !important;
+  color: #ffffff !important;
+  border-color: #cc4400 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-btn-primary:hover {
+  background: linear-gradient(135deg, #ff661a, #cc4400) !important;
+  color: #ffffff !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-pills {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 5px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-pill {
+  padding: 4px 9px !important;
+  border-radius: 999px !important;
+  border: 1px solid #cbd5e1 !important;
+  background: #ffffff !important;
+  color: #475569 !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-pill:hover {
+  border-color: #ff5501 !important;
+  color: #cc4400 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-pill.active {
+  background: #ff5501 !important;
+  border-color: #cc4400 !important;
+  color: #ffffff !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-form {
+  background: #ffffff !important;
+  border: 1.5px solid #ffd0b8 !important;
+  border-radius: 8px !important;
+  padding: 10px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 7px !important;
+  box-shadow: 0 3px 10px rgba(255, 85, 1, 0.08) !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-form-title {
+  font-size: 12.5px !important;
+  font-weight: 800 !important;
+  color: #0f172a !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-form-row {
+  display: flex !important;
+  gap: 6px !important;
+  align-items: center !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-textarea {
+  width: 100% !important;
+  min-height: 90px !important;
+  padding: 7px 9px !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 6px !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+  font-size: 11px !important;
+  color: #0f172a !important;
+  background: #ffffff !important;
+  resize: vertical !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-section-title {
+  font-size: 11.5px !important;
+  font-weight: 800 !important;
+  color: #475569 !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.4px !important;
+  margin-top: 2px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-card {
+  background: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 7px !important;
+  padding: 8px 10px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 5px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-card-top {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-cat-tag {
+  font-size: 10px !important;
+  font-weight: 700 !important;
+  padding: 2px 6px !important;
+  border-radius: 4px !important;
+  background: #f1f5f9 !important;
+  color: #475569 !important;
+  border: 1px solid #e2e8f0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-card-actions {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px !important;
+  margin-top: 2px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-mini-btns {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-icon-btn {
+  padding: 4px 7px !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 5px !important;
+  background: #f8fafc !important;
+  color: #334155 !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-icon-btn:hover {
+  background: #e2e8f0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-icon-btn.danger:hover {
+  background: #fee2e2 !important;
+  border-color: #fca5a5 !important;
+  color: #dc2626 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-empty {
+  text-align: center !important;
+  padding: 24px 12px !important;
+  font-size: 12px !important;
+  color: #64748b !important;
+  background: #ffffff !important;
+  border: 1px dashed #cbd5e1 !important;
+  border-radius: 8px !important;
+}
+
 
 

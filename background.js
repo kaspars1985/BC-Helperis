@@ -3,12 +3,20 @@
  * Background Service Worker (Manifest V3)
  */
 
+importScripts("shared.js", "drawer-catalog.js");
+
 // Initialize Context Menus on Installation
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: "add_selection_to_bc",
-    title: "Pievienot BC helperim: \"%s\"",
-    contexts: ["selection"]
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: "add_selection_to_bc",
+      title: "Pievienot BC helperim: \"%s\"",
+      contexts: ["selection"]
+    }, () => {
+      if (chrome.runtime.lastError) {
+        console.warn("Context menu init:", chrome.runtime.lastError.message);
+      }
+    });
   });
 });
 
@@ -27,37 +35,33 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
         });
       } catch (err) {
         // Fallback: directly update chrome.storage if tab cannot receive message
-        addItemDirectlyToStorage(rawText);
+        await addItemDirectlyToStorage(rawText);
       }
     } else {
-      addItemDirectlyToStorage(rawText);
+      await addItemDirectlyToStorage(rawText);
     }
   }
 });
 
 // Fallback helper to save to storage directly
-async function addItemDirectlyToStorage(code) {
+async function addItemDirectlyToStorage(rawCode, name = "", qty = null, price = "") {
   try {
     const data = await chrome.storage.local.get(["bc_buffer"]);
     const buffer = data.bc_buffer || [];
-    
-    // Check if already exists, increment qty
-    const existingIndex = buffer.findIndex(i => i.code.toLowerCase() === code.toLowerCase());
-    if (existingIndex >= 0) {
-      const prevQty = parseFloat(buffer[existingIndex].qty) || 1;
-      buffer[existingIndex].qty = Math.round((prevQty + 1) * 100) / 100;
-    } else {
-      buffer.push({
-        id: "item_" + Date.now() + "_" + Math.random().toString(36).substr(2, 5),
-        code: code,
-        name: "Iezīmētais artikuls",
-        qty: 1,
-        price: "",
-        addedAt: new Date().toISOString()
-      });
+    const catalog = typeof BCDrawerCatalog !== "undefined" ? BCDrawerCatalog : null;
+    const result = self.BCShared.expandAndMergeItem(
+      buffer,
+      {
+        code: rawCode,
+        name: name || "Iezīmētais artikuls",
+        qty,
+        price
+      },
+      catalog
+    );
+    if (result.added) {
+      await chrome.storage.local.set({ bc_buffer: result.buffer });
     }
-
-    await chrome.storage.local.set({ bc_buffer: buffer });
   } catch (e) {
     console.error("Kļūda saglabājot buferī:", e);
   }
@@ -102,14 +106,7 @@ function isBCTab(tab) {
 
 // Clean BC tab title for clear human presentation (removes 'Pārdošanas pasūtījums - ' etc.)
 function cleanBCTabTitle(rawTitle) {
-  if (!rawTitle) return "Business Central pasūtījums";
-  return rawTitle
-    .replace(/\s*·\s*Dynamics 365 Business Central\s*/gi, "")
-    .replace(/\s*-\s*Dynamics 365 Business Central\s*/gi, "")
-    .replace(/\s*\|\s*Dynamics 365 Business Central\s*/gi, "")
-    .replace(/\s*Dynamics 365 Business Central\s*/gi, "")
-    .replace(/^\s*(pārdošanas pasūtījums|pirkuma pasūtījums|sales order|purchase order)\s*[-–—:]*\s*/gi, "")
-    .trim() || "Business Central pasūtījums";
+  return self.BCShared.cleanBCTabTitle(rawTitle);
 }
 
 // Message Listener from Content Scripts and Popup
@@ -173,6 +170,25 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         sendResponse({ success: true, tabId: newTab.id });
       });
     });
+    return true;
+  }
+
+  if (request.action === "CHECK_UPDATES") {
+    const repo = request.repo || "kaspars1985/BC-Helperis";
+    fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+      headers: { "Accept": "application/vnd.github.v3+json" }
+    })
+      .then(async (resp) => {
+        if (!resp.ok) {
+          sendResponse({ success: false, status: resp.status, error: `HTTP ${resp.status}` });
+          return;
+        }
+        const release = await resp.json();
+        sendResponse({ success: true, release });
+      })
+      .catch((err) => {
+        sendResponse({ success: false, error: err?.message || "Fetch error" });
+      });
     return true;
   }
 });
