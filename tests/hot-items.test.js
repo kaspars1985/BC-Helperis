@@ -9,7 +9,9 @@ const {
   parseHotImport,
   mergeHotStates,
   bufferToHotSetItems,
-  normalizeHotSet
+  normalizeHotSet,
+  normalizeHotSection,
+  normalizeHotState
 } = require("../shared.js");
 
 function hasLoneSurrogate(str) {
@@ -459,4 +461,208 @@ test("bufferToHotSetItems rezultāts ir saderīgs ar normalizeHotSet", () => {
     set.items.map((it) => ({ code: it.code, name: it.name, qty: it.qty })),
     items
   );
+});
+
+test("normalizeHotSection un normalizeHotState saglabā derīgās sadaļas un iztīra neesošu sectionId", () => {
+  const section = normalizeHotSection({ name: "  HF TOP  " }, { ensureId: true });
+  assert.ok(section && typeof section === "object");
+  assert.equal(typeof section.id, "string");
+  assert.ok(section.id.length > 0);
+  assert.equal(section.name, "HF TOP");
+
+  const state = normalizeHotState(
+    {
+      sections: [
+        { id: "s1", name: "HF TOP" },
+        { id: "s2", name: "Tandem" }
+      ],
+      sets: [
+        {
+          id: "set-1",
+          name: "Komplekts A",
+          items: [{ code: "AB-100", name: "Bulta", qty: 1 }],
+          sectionId: "s1"
+        },
+        {
+          id: "set-2",
+          name: "Komplekts B",
+          items: [{ code: "CD-200", name: "Uzgrieznis", qty: 2 }],
+          sectionId: "missing-section"
+        }
+      ]
+    },
+    { ensureId: true, ensureCreatedAt: true }
+  );
+
+  assert.deepEqual(
+    state.sections.map((s) => s.name),
+    ["HF TOP", "Tandem"]
+  );
+  assert.equal(state.sets.length, 2);
+  assert.equal(state.sets[0].sectionId, "s1");
+  assert.ok(state.sets[1].sectionId == null, "neesošs sectionId jānoņem");
+
+  const withoutSections = normalizeHotState(
+    { sets: [{ id: "set-1", name: "Komplekts A", items: [{ code: "AB-100", name: "Bulta", qty: 1 }] }] },
+    { ensureId: true, ensureCreatedAt: true }
+  );
+  assert.ok(!("sections" in withoutSections), "sections atslēga jāizlaiž, ja sadaļu nav");
+});
+
+test("packHotSyncData / unpackHotSyncData saglabā sadaļas un komplektu sectionId", () => {
+  const state = normalizeHotState(
+    {
+      sections: [
+        { id: "s1", name: "HF TOP" },
+        { id: "s2", name: "HK TOP" }
+      ],
+      sets: [
+        {
+          id: "set-1",
+          name: "Komplekts A",
+          category: "Komplekti",
+          createdAt: "2024-01-01T00:00:00.000Z",
+          items: [{ code: "AB-100", name: "Bulta", qty: 2 }],
+          sectionId: "s1"
+        },
+        {
+          id: "set-2",
+          name: "Komplekts B",
+          category: "Komplekti",
+          createdAt: "2024-01-02T00:00:00.000Z",
+          items: [{ code: "CD-200", name: "Uzgrieznis", qty: 1 }]
+        }
+      ]
+    },
+    { ensureId: true, ensureCreatedAt: true }
+  );
+
+  const restored = unpackHotSyncData(packHotSyncData(state));
+
+  assert.deepEqual(
+    restored.sections.map((s) => ({ id: s.id, name: s.name })),
+    [
+      { id: "s1", name: "HF TOP" },
+      { id: "s2", name: "HK TOP" }
+    ]
+  );
+  assert.equal(restored.sets.length, 2);
+  assert.equal(restored.sets[0].sectionId, "s1");
+  assert.ok(restored.sets[1].sectionId == null);
+});
+
+test("serializeHotExport / parseHotImport saglabā sadaļas un pieņem vecu JSON bez sadaļām", () => {
+  const state = normalizeHotState(
+    {
+      sections: [{ id: "s1", name: "Tandem" }],
+      sets: [
+        {
+          id: "set-1",
+          name: "Komplekts A",
+          category: "Komplekti",
+          createdAt: "2024-01-01T00:00:00.000Z",
+          items: [{ code: "AB-100", name: "Bulta", qty: 2 }],
+          sectionId: "s1"
+        }
+      ]
+    },
+    { ensureId: true, ensureCreatedAt: true }
+  );
+
+  const exported = serializeHotExport(state);
+  const imported = parseHotImport(exported);
+  assert.equal(imported.ok, true);
+  assert.deepEqual(
+    imported.sections.map((s) => ({ id: s.id, name: s.name })),
+    [{ id: "s1", name: "Tandem" }]
+  );
+  assert.equal(imported.sets.length, 1);
+  assert.equal(imported.sets[0].sectionId, "s1");
+  assert.deepEqual(imported.warnings, []);
+
+  const legacyText = JSON.stringify({
+    sets: [
+      {
+        id: "set-1",
+        name: "Komplekts A",
+        category: "Komplekti",
+        items: [{ code: "AB-100", name: "Bulta", qty: 1 }]
+      }
+    ]
+  });
+
+  const legacy = parseHotImport(legacyText);
+  assert.equal(legacy.ok, true);
+  assert.equal(legacy.sets.length, 1);
+  assert.deepEqual(legacy.sections, []);
+  assert.deepEqual(legacy.warnings, []);
+});
+
+test("mergeHotStates apvieno sadaļas pēc nosaukuma, pāradresē sectionId un izlaiž tukšas sadaļas", () => {
+  const local = normalizeHotState(
+    {
+      sections: [{ id: "loc-s1", name: "HF TOP" }],
+      sets: [
+        {
+          id: "set-1",
+          name: "Komplekts A",
+          items: [{ code: "AB-100", name: "Bulta", qty: 1 }],
+          sectionId: "loc-s1"
+        }
+      ]
+    },
+    { ensureId: true, ensureCreatedAt: true }
+  );
+
+  const incoming = normalizeHotState(
+    {
+      sections: [
+        { id: "rem-s1", name: "hf top" },
+        { id: "rem-s2", name: "Tandem" }
+      ],
+      sets: [
+        {
+          id: "set-2",
+          name: "Komplekts B",
+          items: [{ code: "CD-200", name: "Uzgrieznis", qty: 2 }],
+          sectionId: "rem-s1"
+        }
+      ]
+    },
+    { ensureId: true, ensureCreatedAt: true }
+  );
+
+  const merged = mergeHotStates(local, incoming, "merge");
+  const mergedSections = merged.sections || [];
+  assert.equal(mergedSections.length, 2, "vienādas sadaļas bez reģistra jāapvieno");
+
+  const hfTop = mergedSections.filter((s) => s.name.toLowerCase() === "hf top");
+  assert.equal(hfTop.length, 1);
+
+  const setA = merged.sets.find((s) => s.name === "Komplektas A" || s.name === "Komplekts A");
+  const setB = merged.sets.find((s) => s.name === "Komplekts B");
+  assert.ok(setA && setB);
+  assert.equal(setA.sectionId, hfTop[0].id);
+  assert.equal(setB.sectionId, hfTop[0].id, "importētā komplekta sectionId jāpāradresē uz lokālo sadaļu");
+
+  const replaced = mergeHotStates(local, incoming, "replace");
+  assert.deepEqual(
+    replaced.sets.map((s) => s.name),
+    ["Komplekts B"]
+  );
+  assert.ok((replaced.sections || []).length >= 1);
+
+  const plain = mergeHotStates(
+    normalizeHotState(
+      { sets: [{ id: "set-1", name: "Komplekts A", items: [{ code: "AB-100", name: "Bulta", qty: 1 }] }] },
+      { ensureId: true, ensureCreatedAt: true }
+    ),
+    normalizeHotState(
+      { sets: [{ id: "set-2", name: "Komplekts B", items: [{ code: "CD-200", name: "Uzgrieznis", qty: 2 }] }] },
+      { ensureId: true, ensureCreatedAt: true }
+    ),
+    "merge"
+  );
+  assert.equal(plain.sets.length, 2);
+  assert.ok(!("sections" in plain), "sections atslēga jāizlaiž, ja sadaļu nav");
 });

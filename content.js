@@ -16,6 +16,7 @@
     mergeBufferItem,
     expandAndMergeItem,
     normalizeHotItem,
+    normalizeHotSection,
     normalizeHotSet,
     normalizeHotState,
     packHotSyncData,
@@ -34,9 +35,10 @@
   // Application Constants & State
   // --------------------------------------------------------------------------
   const GITHUB_REPO = "kaspars1985/BC-Helperis";
-  const CURRENT_VERSION = (chrome.runtime && chrome.runtime.getManifest) ? chrome.runtime.getManifest().version : "2.0.2";
+  const CURRENT_VERSION = (chrome.runtime && chrome.runtime.getManifest) ? chrome.runtime.getManifest().version : "2.0.3";
 
   const VERSION_CHANGELOG = {
+    "2.0.3": "Pielāgotajiem komplektiem pievienotas izvēles sadaļas (mapes) ar sakļaušanu, ātru pārvietošanu ar 1 klikšķi, meklēšanu pēc sadaļas nosaukuma un pilnu Sync / JSON eksporta atbalstu.",
     "2.0.2": "Karstajos artikulos pievienota opcija ar vienu klikšķi saglabāt pašreizējo buferi kā pielāgotu komplektu (+ Saglabāt buferi kā komplektu un + No bufera).",
     "2.0.1": "Karsto artikulu UI uzlabojumi: pielāgotie komplekti pēc noklusējuma sakļauti (atverami ar klikšķi), 4 rīkjoslas pogas vienā rindā un kategoriju pogas vienotā stilā.",
     "2.0.0": "Jaunas sānu cilnes Tandembox, Merivobox, Legrabox gatavo atvilktņu konfiguratoram (801 eamf.lv verificēti komplekti + ORGA-LINE ar 65/70 kg vadotņu pārslēgu un automātisku izvēršanu BC sastāvdaļās) un Karstie artikuli ar pielāgotiem komplektiem, sinhronizāciju un JSON eksportu/importu.",
@@ -100,7 +102,8 @@
       schemaVersion: 1,
       updatedAt: new Date(0).toISOString(),
       items: [],
-      sets: []
+      sets: [],
+      sections: []
     },
     hotUI: {
       search: "",
@@ -112,7 +115,11 @@
       setDraft: null,
       showImportPanel: false,
       importText: "",
-      expandedSetIds: {}
+      expandedSetIds: {},
+      expandedSectionIds: {},
+      showSectionForm: false,
+      editingSectionId: null,
+      sectionNameDraft: ""
     }
   };
 
@@ -160,7 +167,11 @@
       ]);
       const syncState = unpackHotSyncData(syncRes);
       const localState = localRes && localRes.bc_hot_backup ? localRes.bc_hot_backup : null;
-      state.hot = reconcileHotStorage(syncState, localState);
+      const reconciled = reconcileHotStorage(syncState, localState);
+      state.hot = {
+        ...reconciled,
+        sections: Array.isArray(reconciled.sections) ? reconciled.sections : []
+      };
     } catch (e) {
       console.warn("[BC Bridge] Karsto artikulu ielādes kļūda:", e);
     }
@@ -177,11 +188,15 @@
         schemaVersion: 1,
         updatedAt: new Date().toISOString(),
         items: nextState.items || [],
-        sets: nextState.sets || []
+        sets: nextState.sets || [],
+        sections: Array.isArray(nextState.sections) ? nextState.sections : (state.hot.sections || [])
       },
       { ensureId: true, ensureCreatedAt: true }
     );
-    state.hot = stamped;
+    state.hot = {
+      ...stamped,
+      sections: Array.isArray(stamped.sections) ? stamped.sections : []
+    };
 
     try {
       await chrome.storage.local.set({ bc_hot_backup: stamped });
@@ -231,7 +246,10 @@
             Array.isArray(incoming.sets) &&
             Date.parse(incoming.updatedAt) > curTs
           ) {
-            state.hot = incoming;
+            state.hot = {
+              ...incoming,
+              sections: Array.isArray(incoming.sections) ? incoming.sections : []
+            };
             if (state.drawerOpen) {
               renderDrawerList();
               if (state.activeTab === "hot") renderSubDrawer();
@@ -246,7 +264,10 @@
             const incoming = unpackHotSyncData(fullSync);
             const curTs = Date.parse(state.hot.updatedAt) || 0;
             if (incoming && Date.parse(incoming.updatedAt) > curTs) {
-              state.hot = incoming;
+              state.hot = {
+                ...incoming,
+                sections: Array.isArray(incoming.sections) ? incoming.sections : []
+              };
               if (state.drawerOpen) {
                 renderDrawerList();
                 if (state.activeTab === "hot") renderSubDrawer();
@@ -2309,9 +2330,72 @@
     return ["Visi", ...Array.from(cats).sort((a, b) => a.localeCompare(b))];
   }
 
+  function renderHotSetCardHtml(s, sections, insideSection) {
+    const isExpanded = !!(state.hotUI.expandedSetIds && state.hotUI.expandedSetIds[s.id]);
+    const secList = sections || [];
+
+    const previewHtml = isExpanded
+      ? `<div class="bc-bridge-preview-list">
+          ${(s.items || [])
+            .map(
+              (row) => `
+                <div class="bc-bridge-preview-row">
+                  <span class="bc-bridge-preview-qty">${escapeHtml(row.qty)}×</span>
+                  <span class="bc-bridge-preview-sku">${escapeHtml(row.code)}</span>
+                  ${row.name ? `<span class="bc-bridge-preview-name">— ${escapeHtml(row.name)}</span>` : ""}
+                </div>
+              `
+            )
+            .join("")}
+        </div>`
+      : "";
+
+    const badgeHtml =
+      insideSection && s.category === "Komplekti"
+        ? `${escapeHtml(s.items.length)} poz.`
+        : `${escapeHtml(s.category)} · ${escapeHtml(s.items.length)} poz.`;
+
+    const moveSelectHtml = secList.length
+      ? `<select class="bc-bridge-hot-move-select" data-hot-move-set="${escapeHtml(s.id)}" title="Pārvietot uz sadaļu">
+          <option value="">Bez sadaļas</option>
+          ${secList
+            .map(
+              (sec) =>
+                `<option value="${escapeHtml(sec.id)}"${(s.sectionId || "") === sec.id ? " selected" : ""}>${escapeHtml(sec.name)}</option>`
+            )
+            .join("")}
+        </select>`
+      : "";
+
+    return `
+      <div class="bc-bridge-hot-card" data-hot-set-id="${escapeHtml(s.id)}">
+        <div class="bc-bridge-hot-card-top bc-bridge-hot-set-toggle" data-hot-action="toggle-set" data-id="${escapeHtml(s.id)}" role="button" tabindex="0" aria-expanded="${isExpanded ? "true" : "false"}" title="${isExpanded ? "Sakļaut artikulus" : "Parādīt artikulus"}">
+          <span class="bc-bridge-hot-set-title-wrap">
+            <span class="bc-bridge-hot-set-chevron">${isExpanded ? "▾" : "▸"}</span>
+            <strong style="font-size: 12.5px !important; color: #0f172a !important;">${escapeHtml(s.name)}</strong>
+          </span>
+          <span class="bc-bridge-hot-cat-tag">${badgeHtml}</span>
+        </div>
+        ${previewHtml}
+        <div class="bc-bridge-hot-card-actions">
+          <button type="button" class="bc-bridge-search-pick-btn" data-hot-action="add-set" data-id="${escapeHtml(s.id)}">+ Visu komplektu BC</button>
+          <div class="bc-bridge-hot-mini-btns">
+            ${moveSelectHtml}
+            <button type="button" class="bc-bridge-hot-icon-btn" data-hot-action="edit-set" data-id="${escapeHtml(s.id)}" title="Rediģēt komplektu">✎ Rediģēt</button>
+            <button type="button" class="bc-bridge-hot-icon-btn danger" data-hot-action="del-set" data-id="${escapeHtml(s.id)}" title="Dzēst komplektu">🗑 Dzēst</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   function buildHotListsHtml() {
     const q = (state.hotUI.search || "").trim().toLowerCase();
     const cat = state.hotUI.category || "Visi";
+    const sections = state.hot.sections || [];
+
+    const sectionNameById = new Map();
+    sections.forEach((sec) => sectionNameById.set(sec.id, sec.name || ""));
 
     const items = (state.hot.items || []).filter((it) => {
       if (cat !== "Visi" && it.category !== cat) return false;
@@ -2324,52 +2408,90 @@
       if (cat !== "Visi" && s.category !== cat) return false;
       if (!q) return true;
       const compHay = (s.items || []).map((si) => `${si.code} ${si.name}`).join(" ");
-      const hay = `${s.name} ${s.category} ${compHay}`.toLowerCase();
+      const sectionName = sectionNameById.get(s.sectionId) || "";
+      const hay = `${s.name} ${s.category} ${compHay} ${sectionName}`.toLowerCase();
       return hay.includes(q);
     });
 
-    const setsHtml = sets.length
-      ? sets
-          .map((s) => {
-            const isExpanded = !!(state.hotUI.expandedSetIds && state.hotUI.expandedSetIds[s.id]);
-            const previewHtml = isExpanded
-              ? `<div class="bc-bridge-preview-list">
-                  ${s.items
-                    .map(
-                      (row) => `
-                        <div class="bc-bridge-preview-row">
-                          <span class="bc-bridge-preview-qty">${escapeHtml(row.qty)}×</span>
-                          <span class="bc-bridge-preview-sku">${escapeHtml(row.code)}</span>
-                          ${row.name ? `<span class="bc-bridge-preview-name">— ${escapeHtml(row.name)}</span>` : ""}
-                        </div>
-                      `
-                    )
-                    .join("")}
-                </div>`
-              : "";
+    const emptyHtml = `<div class="bc-bridge-hot-empty">Nav pielāgoto komplektu${cat !== "Visi" || q ? " šim filtram" : ""}.</div>`;
 
-            return `
-              <div class="bc-bridge-hot-card" data-hot-set-id="${escapeHtml(s.id)}">
-                <div class="bc-bridge-hot-card-top bc-bridge-hot-set-toggle" data-hot-action="toggle-set" data-id="${escapeHtml(s.id)}" role="button" tabindex="0" aria-expanded="${isExpanded ? "true" : "false"}" title="${isExpanded ? "Sakļaut artikulus" : "Parādīt artikulus"}">
-                  <span class="bc-bridge-hot-set-title-wrap">
-                    <span class="bc-bridge-hot-set-chevron">${isExpanded ? "▾" : "▸"}</span>
-                    <strong style="font-size: 12.5px !important; color: #0f172a !important;">${escapeHtml(s.name)}</strong>
+    const sectionBarHtml = `
+      <div class="bc-bridge-hot-section-bar">
+        <div class="bc-bridge-hot-section-title">Pielāgotie komplekti (${sets.length})</div>
+        <button type="button" class="bc-bridge-hot-btn bc-bridge-hot-add-sec-btn" data-hot-action="new-section" id="bc-bridge-hot-new-section">+ Jauna sadaļa</button>
+      </div>
+    `;
+
+    const isRenamingSection = Boolean(state.hotUI.editingSectionId);
+    const sectionFormHtml = state.hotUI.showSectionForm
+      ? `<form class="bc-bridge-hot-form bc-bridge-hot-section-form" id="bc-bridge-hot-section-form">
+          <div class="bc-bridge-hot-form-title">${isRenamingSection ? "Pārsaukt sadaļu" : "Jauna komplektu sadaļa"}</div>
+          <input type="text" class="bc-bridge-sub-input" id="bc-bridge-hot-sec-name" placeholder="Sadaļas nosaukums (piem., HF TOP)" value="${escapeHtml(state.hotUI.sectionNameDraft || "")}" required>
+          <div class="bc-bridge-hot-form-row" style="justify-content: flex-end !important;">
+            <button type="button" class="bc-bridge-hot-btn" data-hot-action="cancel-section">Atcelt</button>
+            <button type="submit" class="bc-bridge-hot-btn bc-bridge-hot-btn-primary">Saglabāt</button>
+          </div>
+        </form>`
+      : "";
+
+    let setsHtml = "";
+    if (sections.length > 0) {
+      const validSectionIds = new Set(sections.map((sec) => sec.id));
+      const setsBySection = new Map();
+      const ungroupedSets = [];
+
+      sets.forEach((s) => {
+        const sid = s.sectionId || "";
+        if (sid && validSectionIds.has(sid)) {
+          if (!setsBySection.has(sid)) setsBySection.set(sid, []);
+          setsBySection.get(sid).push(s);
+        } else {
+          ungroupedSets.push(s);
+        }
+      });
+
+      const sectionsFoldersHtml = sections
+        .map((sec) => {
+          const secSets = setsBySection.get(sec.id) || [];
+          if (!secSets.length && (Boolean(q) || cat !== "Visi")) return "";
+
+          const isSecExpanded =
+            Boolean(q) || !!(state.hotUI.expandedSectionIds && state.hotUI.expandedSectionIds[sec.id]);
+
+          const secBodyHtml = secSets.length
+            ? secSets.map((s) => renderHotSetCardHtml(s, sections, true)).join("")
+            : `<div class="bc-bridge-hot-section-empty">Sadaļa ir tukša — spiediet "+" vai pārvietojiet komplektu šeit.</div>`;
+
+          return `
+            <div class="bc-bridge-hot-section-folder${isSecExpanded ? " is-open" : ""}">
+              <div class="bc-bridge-hot-section-header" data-hot-action="toggle-section" data-id="${escapeHtml(sec.id)}" role="button" tabindex="0" aria-expanded="${isSecExpanded ? "true" : "false"}">
+                <span class="bc-bridge-hot-section-left">
+                  <span class="bc-bridge-hot-set-chevron">${isSecExpanded ? "▾" : "▸"}</span>
+                  <strong class="bc-bridge-hot-section-name">${escapeHtml(sec.name)}</strong>
+                </span>
+                <span class="bc-bridge-hot-section-meta">
+                  <span class="bc-bridge-hot-cat-tag">${escapeHtml(secSets.length)} kompl.</span>
+                  <span class="bc-bridge-hot-mini-btns">
+                    <button type="button" class="bc-bridge-hot-icon-btn" data-hot-action="add-set-in-section" data-id="${escapeHtml(sec.id)}" title="Pievienot komplektu sadaļai">+</button>
+                    <button type="button" class="bc-bridge-hot-icon-btn" data-hot-action="edit-section" data-id="${escapeHtml(sec.id)}" title="Pārsaukt sadaļu">✎</button>
+                    <button type="button" class="bc-bridge-hot-icon-btn danger" data-hot-action="del-section" data-id="${escapeHtml(sec.id)}" title="Dzēst sadaļu">🗑</button>
                   </span>
-                  <span class="bc-bridge-hot-cat-tag">${escapeHtml(s.category)} · ${escapeHtml(s.items.length)} poz.</span>
-                </div>
-                ${previewHtml}
-                <div class="bc-bridge-hot-card-actions">
-                  <button type="button" class="bc-bridge-search-pick-btn" data-hot-action="add-set" data-id="${escapeHtml(s.id)}">+ Visu komplektu BC</button>
-                  <div class="bc-bridge-hot-mini-btns">
-                    <button type="button" class="bc-bridge-hot-icon-btn" data-hot-action="edit-set" data-id="${escapeHtml(s.id)}" title="Rediģēt komplektu">✎ Rediģēt</button>
-                    <button type="button" class="bc-bridge-hot-icon-btn danger" data-hot-action="del-set" data-id="${escapeHtml(s.id)}" title="Dzēst komplektu">🗑 Dzēst</button>
-                  </div>
-                </div>
+                </span>
               </div>
-            `;
-          })
-          .join("")
-      : `<div class="bc-bridge-hot-empty">Nav pielāgoto komplektu${cat !== "Visi" || q ? " šim filtram" : ""}.</div>`;
+              ${isSecExpanded ? `<div class="bc-bridge-hot-section-body">${secBodyHtml}</div>` : ""}
+            </div>
+          `;
+        })
+        .join("");
+
+      const ungroupedHtml = ungroupedSets.map((s) => renderHotSetCardHtml(s, sections, false)).join("");
+      const showFilterEmpty = (Boolean(q) || cat !== "Visi") && sets.length === 0;
+      setsHtml = `${sectionsFoldersHtml}${ungroupedHtml}${showFilterEmpty ? emptyHtml : ""}`;
+    } else {
+      setsHtml = sets.length
+        ? sets.map((s) => renderHotSetCardHtml(s, sections, false)).join("")
+        : emptyHtml;
+    }
 
     const itemsHtml = items.length
       ? items
@@ -2398,7 +2520,8 @@
       : `<div class="bc-bridge-hot-empty">Nav saglabātu karsto artikulu. Izmantojiet ⭐ pie precēm buferī vai spiediet "+ Jauns artikuls".</div>`;
 
     return `
-      <div class="bc-bridge-hot-section-title">Pielāgotie komplekti (${sets.length})</div>
+      ${sectionBarHtml}
+      ${sectionFormHtml}
       ${setsHtml}
       <div class="bc-bridge-hot-section-title">Atsevišķie artikuli (${items.length})</div>
       ${itemsHtml}
@@ -2448,9 +2571,11 @@
 
     let setFormHtml = "";
     if (state.hotUI.showSetForm) {
+      const hotSections = state.hot.sections || [];
       const draft = state.hotUI.setDraft || {
         name: "",
         category: "Komplekti",
+        sectionId: "",
         items: [{ code: "", name: "", qty: 1 }]
       };
       const rowsHtml = (draft.items || [])
@@ -2466,6 +2591,21 @@
         )
         .join("");
 
+      const sectionSelectHtml =
+        hotSections.length > 0
+          ? `<div class="bc-bridge-hot-form-row">
+              <select class="bc-bridge-sub-input" id="bc-bridge-hot-s-section" title="Sadaļa">
+                <option value="">Bez sadaļas</option>
+                ${hotSections
+                  .map(
+                    (sec) =>
+                      `<option value="${escapeHtml(sec.id)}"${(draft.sectionId || "") === sec.id ? " selected" : ""}>${escapeHtml(sec.name || "")}</option>`
+                  )
+                  .join("")}
+              </select>
+            </div>`
+          : "";
+
       setFormHtml = `
         <form class="bc-bridge-hot-form" id="bc-bridge-hot-set-form">
           <div class="bc-bridge-hot-form-title">${state.hotUI.editingSetId ? "Rediģēt komplektu" : "Jauns pielāgotais komplekts"}</div>
@@ -2473,6 +2613,7 @@
             <input type="text" class="bc-bridge-sub-input" id="bc-bridge-hot-s-name" placeholder="Komplekta nosaukums" value="${escapeHtml(draft.name)}" required>
             <input type="text" class="bc-bridge-sub-input" id="bc-bridge-hot-s-cat" list="bc-bridge-hot-cat-list" placeholder="Kategorija" value="${escapeHtml(draft.category || "Komplekti")}" style="width: 120px !important; flex-shrink: 0 !important;">
           </div>
+          ${sectionSelectHtml}
           <div class="bc-bridge-hot-set-rows">${rowsHtml}</div>
           <div class="bc-bridge-hot-form-row" style="justify-content: space-between !important; flex-wrap: wrap !important;">
             <div class="bc-bridge-hot-mini-btns">
@@ -2756,6 +2897,8 @@
       if (!state.hotUI.setDraft) return;
       state.hotUI.setDraft.name = document.getElementById("bc-bridge-hot-s-name")?.value || "";
       state.hotUI.setDraft.category = document.getElementById("bc-bridge-hot-s-cat")?.value || "Komplekti";
+      const secEl = document.getElementById("bc-bridge-hot-s-section");
+      if (secEl) state.hotUI.setDraft.sectionId = secEl.value || "";
       const rows = [];
       sub.querySelectorAll("[data-set-row]").forEach((rowEl) => {
         const code = rowEl.querySelector('[data-set-field="code"]')?.value || "";
@@ -2801,6 +2944,7 @@
           id: state.hotUI.editingSetId || undefined,
           name: draft.name,
           category: draft.category,
+          sectionId: draft.sectionId || "",
           items: draft.items
         },
         { ensureId: true, ensureCreatedAt: true }
@@ -2824,7 +2968,12 @@
         nextSets.push(normSet);
       }
 
-      await saveHotStorage({ items: state.hot.items, sets: nextSets });
+      if (normSet.sectionId) {
+        state.hotUI.expandedSectionIds = state.hotUI.expandedSectionIds || {};
+        state.hotUI.expandedSectionIds[normSet.sectionId] = true;
+      }
+
+      await saveHotStorage({ items: state.hot.items, sets: nextSets, sections: state.hot.sections || [] });
       state.hotUI.showSetForm = false;
       state.hotUI.editingSetId = null;
       state.hotUI.setDraft = null;
@@ -2878,9 +3027,12 @@
       state.hotUI.importText = "";
       if (state.drawerOpen) renderDrawerList();
       renderHotDrawer(sub);
-      const warnNote = parsed.warnings.length ? ` (${parsed.warnings.length} brīdinājumi)` : "";
+      const warnings = parsed.warnings || [];
+      const sectionsCount = (parsed.sections || []).length;
+      const sectionsNote = sectionsCount > 0 ? ` un ${sectionsCount} sadaļas` : "";
+      const warnNote = warnings.length ? ` (${warnings.length} brīdinājumi)` : "";
       showToast(
-        `Importēti ${parsed.items.length} artikuli un ${parsed.sets.length} komplekti${warnNote}!`,
+        `Importēti ${parsed.items.length} artikuli un ${parsed.sets.length} komplekti${sectionsNote}${warnNote}!`,
         "success"
       );
     };
@@ -2907,6 +3059,17 @@
           return;
         }
 
+        if (action === "toggle-section") {
+          if (!state.hotUI.expandedSectionIds) state.hotUI.expandedSectionIds = {};
+          if (state.hotUI.expandedSectionIds[id]) {
+            delete state.hotUI.expandedSectionIds[id];
+          } else {
+            state.hotUI.expandedSectionIds[id] = true;
+          }
+          listContainer.innerHTML = buildHotListsHtml();
+          return;
+        }
+
         if (action === "add-item") {
           const it = (state.hot.items || []).find((i) => i.id === id);
           if (it) addItemToBuffer(it.code, it.name || it.code, it.defaultQty, "");
@@ -2924,7 +3087,7 @@
         }
         if (action === "del-item") {
           const nextItems = (state.hot.items || []).filter((i) => i.id !== id);
-          await saveHotStorage({ items: nextItems, sets: state.hot.sets });
+          await saveHotStorage({ items: nextItems, sets: state.hot.sets, sections: state.hot.sections || [] });
           if (state.drawerOpen) renderDrawerList();
           renderHotDrawer(sub);
           showToast("Karstais artikuls dzēsts.", "info");
@@ -2943,6 +3106,7 @@
           state.hotUI.setDraft = {
             name: s.name,
             category: s.category,
+            sectionId: s.sectionId || "",
             items: (s.items || []).map((si) => ({ ...si }))
           };
           state.hotUI.showItemForm = false;
@@ -2952,26 +3116,185 @@
         }
         if (action === "del-set") {
           const nextSets = (state.hot.sets || []).filter((x) => x.id !== id);
-          await saveHotStorage({ items: state.hot.items, sets: nextSets });
+          await saveHotStorage({ items: state.hot.items, sets: nextSets, sections: state.hot.sections || [] });
           if (state.hotUI.expandedSetIds) delete state.hotUI.expandedSetIds[id];
           renderHotDrawer(sub);
           showToast("Komplekts dzēsts.", "info");
+          return;
+        }
+
+        if (action === "new-section") {
+          const wasEditing = Boolean(state.hotUI.editingSectionId);
+          state.hotUI.showSectionForm = wasEditing ? true : !state.hotUI.showSectionForm;
+          state.hotUI.editingSectionId = null;
+          state.hotUI.sectionNameDraft = "";
+          listContainer.innerHTML = buildHotListsHtml();
+          if (state.hotUI.showSectionForm) {
+            document.getElementById("bc-bridge-hot-sec-name")?.focus();
+          }
+          return;
+        }
+
+        if (action === "cancel-section") {
+          state.hotUI.showSectionForm = false;
+          state.hotUI.editingSectionId = null;
+          state.hotUI.sectionNameDraft = "";
+          listContainer.innerHTML = buildHotListsHtml();
+          return;
+        }
+
+        if (action === "add-set-in-section") {
+          state.hotUI.showSetForm = true;
+          state.hotUI.editingSetId = null;
+          state.hotUI.showItemForm = false;
+          state.hotUI.showImportPanel = false;
+          state.hotUI.setDraft = {
+            name: "",
+            category: "Komplekti",
+            sectionId: id || "",
+            items: [{ code: "", name: "", qty: 1 }]
+          };
+          renderHotDrawer(sub);
+          document.getElementById("bc-bridge-hot-s-name")?.focus();
+          return;
+        }
+
+        if (action === "edit-section") {
+          const sec = (state.hot.sections || []).find((x) => x.id === id);
+          if (!sec) return;
+          state.hotUI.showSectionForm = true;
+          state.hotUI.editingSectionId = sec.id;
+          state.hotUI.sectionNameDraft = sec.name || "";
+          listContainer.innerHTML = buildHotListsHtml();
+          document.getElementById("bc-bridge-hot-sec-name")?.focus();
+          return;
+        }
+
+        if (action === "del-section") {
+          const sec = (state.hot.sections || []).find((x) => x.id === id);
+          if (!sec) return;
+          if (!confirm(`Dzēst sadaļu "${sec.name}"? Tajā esošie komplekti netiks dzēsti, bet pārcelti uz "Bez sadaļas".`)) {
+            return;
+          }
+          const nextSections = (state.hot.sections || []).filter((x) => x.id !== id);
+          const nextSets = (state.hot.sets || []).map((s) => {
+            if (s.sectionId !== id) return s;
+            const copy = { ...s };
+            delete copy.sectionId;
+            return copy;
+          });
+          await saveHotStorage({ items: state.hot.items, sets: nextSets, sections: nextSections });
+          if (state.hotUI.expandedSectionIds) delete state.hotUI.expandedSectionIds[id];
+          if (state.hotUI.editingSectionId === id) {
+            state.hotUI.editingSectionId = null;
+            state.hotUI.showSectionForm = false;
+            state.hotUI.sectionNameDraft = "";
+          }
+          if (state.hotUI.showSetForm && state.hotUI.setDraft && state.hotUI.setDraft.sectionId === id) {
+            state.hotUI.setDraft.sectionId = "";
+          }
+          if (state.drawerOpen) renderDrawerList();
+          renderHotDrawer(sub);
+          showToast("Sadaļa dzēsta.", "info");
         }
       });
 
       listContainer.addEventListener("keydown", (e) => {
         if (e.key !== "Enter" && e.key !== " ") return;
-        const target = e.target.closest('[data-hot-action="toggle-set"]');
+        const setTarget = e.target.closest('[data-hot-action="toggle-set"]');
+        const sectionTarget = e.target.closest('[data-hot-action="toggle-section"]');
+        const target = setTarget || sectionTarget;
         if (!target) return;
         e.preventDefault();
         const id = target.dataset.id;
-        if (!state.hotUI.expandedSetIds) state.hotUI.expandedSetIds = {};
-        if (state.hotUI.expandedSetIds[id]) {
-          delete state.hotUI.expandedSetIds[id];
+        if (setTarget) {
+          if (!state.hotUI.expandedSetIds) state.hotUI.expandedSetIds = {};
+          if (state.hotUI.expandedSetIds[id]) {
+            delete state.hotUI.expandedSetIds[id];
+          } else {
+            state.hotUI.expandedSetIds[id] = true;
+          }
         } else {
-          state.hotUI.expandedSetIds[id] = true;
+          if (!state.hotUI.expandedSectionIds) state.hotUI.expandedSectionIds = {};
+          if (state.hotUI.expandedSectionIds[id]) {
+            delete state.hotUI.expandedSectionIds[id];
+          } else {
+            state.hotUI.expandedSectionIds[id] = true;
+          }
         }
         listContainer.innerHTML = buildHotListsHtml();
+      });
+
+      listContainer.addEventListener("submit", async (e) => {
+        if (e.target.id !== "bc-bridge-hot-section-form") return;
+        e.preventDefault();
+        const nameInput = e.target.querySelector("#bc-bridge-hot-sec-name");
+        const rawName = (nameInput ? nameInput.value : state.hotUI.sectionNameDraft) || "";
+        const name = rawName.trim();
+        if (!name) {
+          showToast("Ievadiet sadaļas nosaukumu.", "warn");
+          return;
+        }
+        const existing = state.hot.sections || [];
+        const editingId = state.hotUI.editingSectionId || null;
+        const duplicate = existing.some(
+          (sec) => sec.id !== editingId && String(sec.name || "").trim().toLowerCase() === name.toLowerCase()
+        );
+        if (duplicate) {
+          showToast("Sadaļa ar šādu nosaukumu jau eksistē.", "warn");
+          return;
+        }
+
+        let nextSections;
+        let targetSectionId = editingId;
+        if (editingId) {
+          nextSections = existing.map((sec) =>
+            sec.id === editingId ? normalizeHotSection({ ...sec, name }) : sec
+          );
+        } else {
+          const created = normalizeHotSection(
+            { name },
+            { ensureId: true, ensureCreatedAt: true }
+          );
+          targetSectionId = created.id;
+          nextSections = [...existing, created];
+        }
+
+        await saveHotStorage({ items: state.hot.items, sets: state.hot.sets, sections: nextSections });
+        if (targetSectionId) {
+          if (!state.hotUI.expandedSectionIds) state.hotUI.expandedSectionIds = {};
+          state.hotUI.expandedSectionIds[targetSectionId] = true;
+        }
+        state.hotUI.showSectionForm = false;
+        state.hotUI.editingSectionId = null;
+        state.hotUI.sectionNameDraft = "";
+        if (state.drawerOpen) renderDrawerList();
+        renderHotDrawer(sub);
+        showToast(editingId ? "Sadaļa pārsaukta." : "Sadaļa pievienota.", "success");
+      });
+
+      listContainer.addEventListener("change", async (e) => {
+        const moveSel = e.target.closest(".bc-bridge-hot-move-select");
+        if (!moveSel) return;
+        const setId = moveSel.dataset.hotMoveSet || moveSel.dataset.id || "";
+        if (!setId) return;
+        const targetSectionId = moveSel.value || "";
+        const nextSets = (state.hot.sets || []).map((s) => {
+          if (s.id !== setId) return s;
+          if (targetSectionId) return { ...s, sectionId: targetSectionId };
+          const copy = { ...s };
+          delete copy.sectionId;
+          return copy;
+        });
+        await saveHotStorage({ items: state.hot.items, sets: nextSets, sections: state.hot.sections || [] });
+        if (targetSectionId) {
+          if (!state.hotUI.expandedSectionIds) state.hotUI.expandedSectionIds = {};
+          state.hotUI.expandedSectionIds[targetSectionId] = true;
+        }
+        if (state.drawerOpen) renderDrawerList();
+        renderHotDrawer(sub);
+        const secObj = (state.hot.sections || []).find((x) => x.id === targetSectionId);
+        showToast(secObj ? `Pārvietots uz sadaļu: ${secObj.name}` : "Pārvietots uz: Bez sadaļas", "success");
       });
     }
   }

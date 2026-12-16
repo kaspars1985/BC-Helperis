@@ -297,6 +297,28 @@
     return { code, name, qty };
   }
 
+  function normalizeHotSection(raw, options = {}) {
+    if (!raw || typeof raw !== "object") return null;
+    const name = typeof raw.name === "string" ? raw.name.trim() : String(raw.name || "").trim();
+    if (!name) return null;
+
+    const out = { name };
+
+    if (typeof raw.id === "string" && raw.id.trim()) {
+      out.id = raw.id.trim();
+    } else if (options.ensureId) {
+      out.id = generateHotId("sec_");
+    }
+
+    if (typeof raw.createdAt === "string" && !Number.isNaN(Date.parse(raw.createdAt))) {
+      out.createdAt = raw.createdAt;
+    } else if (options.ensureCreatedAt) {
+      out.createdAt = options.nowIso || new Date().toISOString();
+    }
+
+    return out;
+  }
+
   function normalizeHotSet(raw, options = {}) {
     if (!raw || typeof raw !== "object") return null;
     const name = typeof raw.name === "string" ? raw.name.trim() : String(raw.name || "").trim();
@@ -325,6 +347,10 @@
       out.id = raw.id.trim();
     } else if (options.ensureId) {
       out.id = generateHotId("set_");
+    }
+
+    if (typeof raw.sectionId === "string" && raw.sectionId.trim()) {
+      out.sectionId = raw.sectionId.trim();
     }
 
     if (typeof raw.createdAt === "string" && !Number.isNaN(Date.parse(raw.createdAt))) {
@@ -376,6 +402,7 @@
 
     const rawItems = Array.isArray(st.items) ? st.items : [];
     const rawSets = Array.isArray(st.sets) ? st.sets : [];
+    const rawSections = Array.isArray(st.sections) ? st.sections : [];
 
     const items = [];
     for (let i = 0; i < rawItems.length; i++) {
@@ -383,18 +410,40 @@
       if (norm) items.push(norm);
     }
 
+    const sections = [];
+    const sectionIds = new Set();
+    for (let i = 0; i < rawSections.length; i++) {
+      const norm = normalizeHotSection(rawSections[i], options);
+      if (!norm) continue;
+      if (norm.id) {
+        if (sectionIds.has(norm.id)) continue;
+        sectionIds.add(norm.id);
+      }
+      sections.push(norm);
+    }
+
     const sets = [];
     for (let i = 0; i < rawSets.length; i++) {
       const norm = normalizeHotSet(rawSets[i], options);
-      if (norm) sets.push(norm);
+      if (!norm) continue;
+      if (sections.length === 0 || (norm.sectionId && !sectionIds.has(norm.sectionId))) {
+        delete norm.sectionId;
+      }
+      sets.push(norm);
     }
 
-    return {
+    const out = {
       schemaVersion: 1,
       updatedAt,
       items,
       sets
     };
+
+    if (sections.length > 0) {
+      out.sections = sections;
+    }
+
+    return out;
   }
 
   function packHotSyncData(state, maxBytesPerKey = 7000) {
@@ -410,6 +459,15 @@
       items: Array.isArray(st.items) ? st.items : [],
       sets: Array.isArray(st.sets) ? st.sets : []
     };
+
+    if (Array.isArray(st.sections) && st.sections.length > 0) {
+      const sections = [];
+      for (let i = 0; i < st.sections.length; i++) {
+        const norm = normalizeHotSection(st.sections[i]);
+        if (norm) sections.push(norm);
+      }
+      if (sections.length > 0) payload.sections = sections;
+    }
 
     const json = JSON.stringify(payload);
     const codePoints = Array.from(json);
@@ -509,12 +567,26 @@
       if (norm) sets.push(norm);
     }
 
-    return {
+    const sections = [];
+    if (Array.isArray(parsed.sections)) {
+      for (let i = 0; i < parsed.sections.length; i++) {
+        const norm = normalizeHotSection(parsed.sections[i]);
+        if (norm) sections.push(norm);
+      }
+    }
+
+    const out = {
       schemaVersion: typeof parsed.schemaVersion === "number" ? parsed.schemaVersion : 1,
       updatedAt,
       items,
       sets
     };
+
+    if (sections.length > 0) {
+      out.sections = sections;
+    }
+
+    return out;
   }
 
   function isValidHotState(st) {
@@ -556,7 +628,8 @@
         schemaVersion: 1,
         exportedAt: new Date().toISOString(),
         items: normalized.items,
-        sets: normalized.sets
+        sets: normalized.sets,
+        sections: Array.isArray(normalized.sections) ? normalized.sections : []
       },
       null,
       2
@@ -587,6 +660,7 @@
     const warnings = [];
     const items = [];
     const sets = [];
+    const sections = [];
 
     const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
     for (let i = 0; i < rawItems.length; i++) {
@@ -641,7 +715,30 @@
       if (normSet) sets.push(normSet);
     }
 
-    return { ok: true, items, sets, warnings };
+    const rawSections = Array.isArray(parsed.sections) ? parsed.sections : [];
+    for (let i = 0; i < rawSections.length; i++) {
+      const rawSection = rawSections[i];
+      const normSection = rawSection && typeof rawSection === "object"
+        ? normalizeHotSection(rawSection, { ensureId: true, ensureCreatedAt: true, nowIso })
+        : null;
+      if (normSection) {
+        sections.push(normSection);
+      } else {
+        warnings.push(`Sadaļa #${i + 1} izlaista: nederīgs ieraksts.`);
+      }
+    }
+
+    const sectionIds = new Set();
+    for (let i = 0; i < sections.length; i++) {
+      if (sections[i].id) sectionIds.add(sections[i].id);
+    }
+    for (let i = 0; i < sets.length; i++) {
+      if (sets[i].sectionId && !sectionIds.has(sets[i].sectionId)) {
+        delete sets[i].sectionId;
+      }
+    }
+
+    return { ok: true, items, sets, sections, warnings };
   }
 
   function mergeHotStates(currentState, importedData, mode = "merge") {
@@ -649,6 +746,7 @@
     const imp = importedData && typeof importedData === "object" ? importedData : {};
     const incomingItemsRaw = Array.isArray(imp.items) ? imp.items : [];
     const incomingSetsRaw = Array.isArray(imp.sets) ? imp.sets : [];
+    const incomingSectionsRaw = Array.isArray(imp.sections) ? imp.sections : [];
 
     const incomingItems = [];
     for (let i = 0; i < incomingItemsRaw.length; i++) {
@@ -662,13 +760,39 @@
       if (norm) incomingSets.push(norm);
     }
 
+    const incomingSections = [];
+    for (let i = 0; i < incomingSectionsRaw.length; i++) {
+      const norm = normalizeHotSection(
+        incomingSectionsRaw[i],
+        { ensureId: true, ensureCreatedAt: true, nowIso }
+      );
+      if (norm) incomingSections.push(norm);
+    }
+
     if (mode === "replace") {
-      return {
+      const incomingSectionIds = new Set();
+      for (let i = 0; i < incomingSections.length; i++) {
+        if (incomingSections[i].id) incomingSectionIds.add(incomingSections[i].id);
+      }
+      for (let i = 0; i < incomingSets.length; i++) {
+        const set = incomingSets[i];
+        if (set.sectionId && !incomingSectionIds.has(set.sectionId)) {
+          const cleaned = { ...set };
+          delete cleaned.sectionId;
+          incomingSets[i] = cleaned;
+        }
+      }
+
+      const replaced = {
         schemaVersion: 1,
         updatedAt: nowIso,
         items: incomingItems,
         sets: incomingSets
       };
+      if (incomingSections.length > 0) {
+        replaced.sections = incomingSections;
+      }
+      return replaced;
     }
 
     const cur = normalizeHotState(currentState, { ensureId: true, ensureCreatedAt: true, nowIso });
@@ -677,6 +801,30 @@
       ...s,
       items: s.items.map((si) => ({ ...si }))
     }));
+    const curSections = Array.isArray(cur.sections) ? cur.sections : [];
+    const mergedSections = curSections.map((s) => ({ ...s }));
+    const idMap = new Map();
+
+    for (let i = 0; i < incomingSections.length; i++) {
+      const incSec = incomingSections[i];
+      const incNameKey = (incSec.name || "").trim().toLowerCase();
+      const existingIdx = mergedSections.findIndex((ex) => {
+        if (ex.id && incSec.id && ex.id === incSec.id) return true;
+        const exNameKey = (ex.name || "").trim().toLowerCase();
+        return incNameKey !== "" && exNameKey === incNameKey;
+      });
+      if (existingIdx >= 0) {
+        const targetSec = mergedSections[existingIdx];
+        const targetId = targetSec.id || incSec.id;
+        const updatedSec = { ...targetSec, ...incSec, id: targetId };
+        if (targetSec.createdAt) updatedSec.createdAt = targetSec.createdAt;
+        mergedSections[existingIdx] = updatedSec;
+        if (incSec.id && targetId) idMap.set(incSec.id, targetId);
+      } else {
+        mergedSections.push({ ...incSec });
+        if (incSec.id) idMap.set(incSec.id, incSec.id);
+      }
+    }
 
     for (let i = 0; i < incomingItems.length; i++) {
       const inc = incomingItems[i];
@@ -698,31 +846,46 @@
 
     for (let i = 0; i < incomingSets.length; i++) {
       const incSet = incomingSets[i];
+      const remappedSectionId = incSet.sectionId && idMap.has(incSet.sectionId)
+        ? idMap.get(incSet.sectionId)
+        : undefined;
       const existingIdx = mergedSets.findIndex((ex) => {
         if (ex.id && incSet.id && ex.id === incSet.id) return true;
         return (ex.name || "").trim().toLowerCase() === incSet.name.trim().toLowerCase();
       });
       if (existingIdx >= 0) {
-        mergedSets[existingIdx] = {
+        const updatedSet = {
           ...mergedSets[existingIdx],
           name: incSet.name,
           category: incSet.category,
           items: incSet.items.map((si) => ({ ...si }))
         };
+        if (remappedSectionId) updatedSet.sectionId = remappedSectionId;
+        mergedSets[existingIdx] = updatedSet;
       } else {
-        mergedSets.push({
+        const newSet = {
           ...incSet,
           items: incSet.items.map((si) => ({ ...si }))
-        });
+        };
+        if (remappedSectionId) {
+          newSet.sectionId = remappedSectionId;
+        } else {
+          delete newSet.sectionId;
+        }
+        mergedSets.push(newSet);
       }
     }
 
-    return {
+    const merged = {
       schemaVersion: 1,
       updatedAt: nowIso,
       items: mergedItems,
       sets: mergedSets
     };
+    if (mergedSections.length > 0) {
+      merged.sections = mergedSections;
+    }
+    return merged;
   }
 
   function cleanBCTabTitle(rawTitle) {
@@ -774,6 +937,7 @@
     expandAndMergeItem,
     utf8ByteLength,
     normalizeHotItem,
+    normalizeHotSection,
     normalizeHotSet,
     bufferToHotSetItems,
     normalizeHotState,

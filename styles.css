@@ -2295,5 +2295,109 @@
   border-radius: 8px !important;
 }
 
+#bc-bridge-subdrawer .bc-bridge-hot-section-bar {
+  display: flex !important;
+  flex-direction: row !important;
+  justify-content: space-between !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-add-sec-btn {
+  padding: 4px 8px !important;
+  font-size: 11px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-section-form {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 6px !important;
+  padding: 8px !important;
+  border: 1px solid #ffd0b8 !important;
+  border-radius: 7px !important;
+  background: #ffffff !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-section-folder {
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 8px !important;
+  background: #ffffff !important;
+  overflow: hidden !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-section-folder.is-open {
+  border-color: #ffd0b8 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-section-header {
+  display: flex !important;
+  flex-direction: row !important;
+  justify-content: space-between !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 8px 10px !important;
+  background: #f8fafc !important;
+  cursor: pointer !important;
+  user-select: none !important;
+  transition: background 0.15s !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-section-header:hover {
+  background: #fff5f0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-section-left {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-section-meta {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  flex-shrink: 0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-section-name {
+  font-size: 12.5px !important;
+  font-weight: 800 !important;
+  color: #0f172a !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-section-body {
+  padding: 8px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 6px !important;
+  background: #f8fafc !important;
+  border-top: 1px solid #e2e8f0 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-section-empty {
+  font-size: 11.5px !important;
+  color: #64748b !important;
+  text-align: center !important;
+  padding: 10px 8px !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-move-select {
+  height: 24px !important;
+  max-width: 115px !important;
+  padding: 0 6px !important;
+  border: 1px solid #cbd5e1 !important;
+  border-radius: 5px !important;
+  background: #f8fafc !important;
+  color: #334155 !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  cursor: pointer !important;
+}
+
 
 
