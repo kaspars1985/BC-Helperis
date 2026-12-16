@@ -7,7 +7,9 @@ const {
   reconcileHotStorage,
   serializeHotExport,
   parseHotImport,
-  mergeHotStates
+  mergeHotStates,
+  bufferToHotSetItems,
+  normalizeHotSet
 } = require("../shared.js");
 
 function hasLoneSurrogate(str) {
@@ -411,4 +413,50 @@ test("parseHotImport un normalizācija nepieļauj 0 daudzumu maziem pozitīviem 
   assert.equal(res.items[0].defaultQty, 1);
   assert.equal(res.sets.length, 0);
   assert.ok(res.warnings.length >= 2);
+});
+
+test("bufferToHotSetItems atmet nederīgas rindas, saglabā decimāldaļas un apvieno dublikātus bez peldošā punkta kļūdas", () => {
+  assert.deepEqual(bufferToHotSetItems(null), []);
+  assert.deepEqual(bufferToHotSetItems(undefined), []);
+  assert.deepEqual(bufferToHotSetItems("nav masīvs"), []);
+  assert.deepEqual(bufferToHotSetItems([]), []);
+
+  const items = bufferToHotSetItems([
+    null,
+    { code: "", qty: 5, name: "Nav koda" },
+    { code: "X1", qty: 0, name: "Nulle" },
+    { code: "X1", qty: -2, name: "Negatīvs" },
+    { code: "X1", qty: "abc", name: "Nederīgs" },
+    { code: "X1", name: "Bez daudzuma" },
+    { code: "ab-100", qty: "0.1", name: "  " },
+    { code: "AB-100", qty: 0.2, name: "  Bulta  " },
+    { code: "Ab-100", qty: 1, name: "Cits nosaukums" },
+    { code: "cd-200", qty: "1.25", name: "Uzgrieznis" }
+  ]);
+
+  assert.deepEqual(items, [
+    { code: "AB-100", name: "Bulta", qty: 1.3 },
+    { code: "CD-200", name: "Uzgrieznis", qty: 1.25 }
+  ]);
+});
+
+test("bufferToHotSetItems rezultāts ir saderīgs ar normalizeHotSet", () => {
+  const items = bufferToHotSetItems([
+    { code: "ab-100", name: "Bulta", qty: 0.5 },
+    { code: "AB-100", qty: "0.5" },
+    { code: "cd-200", name: "  Uzgrieznis  ", qty: "2" }
+  ]);
+
+  assert.deepEqual(items, [
+    { code: "AB-100", name: "Bulta", qty: 1 },
+    { code: "CD-200", name: "Uzgrieznis", qty: 2 }
+  ]);
+
+  const set = normalizeHotSet({ name: "Testa komplekts", category: "Komplekti", items }, { ensureId: true, ensureCreatedAt: true });
+  assert.ok(set && typeof set === "object");
+  assert.ok(set.id && set.createdAt);
+  assert.deepEqual(
+    set.items.map((it) => ({ code: it.code, name: it.name, qty: it.qty })),
+    items
+  );
 });

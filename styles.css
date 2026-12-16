@@ -2079,6 +2079,36 @@
   min-width: 0 !important;
 }
 
+#bc-bridge-subdrawer .bc-bridge-hot-btn:disabled,
+#bc-bridge-subdrawer .bc-bridge-hot-buffer-btn:disabled {
+  opacity: 0.5 !important;
+  cursor: not-allowed !important;
+  pointer-events: none !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-buffer-btn {
+  width: 100% !important;
+  justify-content: center !important;
+  background: #fff5f0 !important;
+  color: #cc4400 !important;
+  border-color: #ffd0b8 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-buffer-btn:hover:not(:disabled) {
+  background: #ffedd5 !important;
+  border-color: #ff5501 !important;
+  color: #cc4400 !important;
+}
+
+#bc-bridge-subdrawer .bc-bridge-hot-set-rows {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 6px !important;
+  max-height: 230px !important;
+  overflow-y: auto !important;
+  padding-right: 2px !important;
+}
+
 #bc-bridge-subdrawer .bc-bridge-hot-pills {
   display: flex !important;
   flex-wrap: wrap !important;

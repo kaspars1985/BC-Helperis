@@ -26,16 +26,18 @@
     mergeHotStates,
     cleanBCTabTitle,
     isNewerVersion,
-    escapeHtml
+    escapeHtml,
+    bufferToHotSetItems
   } = window.BCShared;
 
   // --------------------------------------------------------------------------
   // Application Constants & State
   // --------------------------------------------------------------------------
   const GITHUB_REPO = "kaspars1985/BC-Helperis";
-  const CURRENT_VERSION = (chrome.runtime && chrome.runtime.getManifest) ? chrome.runtime.getManifest().version : "2.0.1";
+  const CURRENT_VERSION = (chrome.runtime && chrome.runtime.getManifest) ? chrome.runtime.getManifest().version : "2.0.2";
 
   const VERSION_CHANGELOG = {
+    "2.0.2": "Karstajos artikulos pievienota opcija ar vienu klikšķi saglabāt pašreizējo buferi kā pielāgotu komplektu (+ Saglabāt buferi kā komplektu un + No bufera).",
     "2.0.1": "Karsto artikulu UI uzlabojumi: pielāgotie komplekti pēc noklusējuma sakļauti (atverami ar klikšķi), 4 rīkjoslas pogas vienā rindā un kategoriju pogas vienotā stilā.",
     "2.0.0": "Jaunas sānu cilnes Tandembox, Merivobox, Legrabox gatavo atvilktņu konfiguratoram (801 eamf.lv verificēti komplekti + ORGA-LINE ar 65/70 kg vadotņu pārslēgu un automātisku izvēršanu BC sastāvdaļās) un Karstie artikuli ar pielāgotiem komplektiem, sinhronizāciju un JSON eksportu/importu.",
     "1.4.0": "100% uzticama soļu noteikšana tieši no eamf.lv kartītes elementiem (.qty-tooltip-step-value un lauka vērtība); automātisks 2-daļu un 3-daļu slīpais pogu izkārtojums akriliem, LKSP, MDF un visām kataloga precēm.",
@@ -1621,6 +1623,22 @@
     syncSideTabsAndSubdrawer();
   }
 
+  function updateHotBufferButtons() {
+    const count = bufferToHotSetItems(state.buffer).length;
+
+    const fromBufferBtn = document.getElementById("bc-bridge-hot-from-buffer");
+    if (fromBufferBtn) {
+      fromBufferBtn.textContent = `+ Saglabāt buferi kā komplektu (${count} poz.)`;
+      fromBufferBtn.disabled = count === 0;
+    }
+
+    const fillBufferBtn = document.getElementById("bc-bridge-hot-s-fill-buffer");
+    if (fillBufferBtn) {
+      fillBufferBtn.textContent = `+ No bufera (${count})`;
+      fillBufferBtn.disabled = count === 0;
+    }
+  }
+
   function renderDrawerList() {
     const body = document.getElementById("bc-bridge-drawer-body");
     const countEl = document.getElementById("bc-bridge-drawer-count");
@@ -1633,6 +1651,8 @@
 
     if (countEl) countEl.innerText = `${uniqueCount} dažādi artikuli (${displayTotal} vienības)`;
     if (totalStatEl) totalStatEl.innerText = `${uniqueCount} artikuli · ${displayTotal} vienības`;
+
+    updateHotBufferButtons();
 
     if (state.buffer.length === 0) {
       body.innerHTML = `
@@ -2393,6 +2413,7 @@
 
     const totalItems = (state.hot.items || []).length;
     const totalSets = (state.hot.sets || []).length;
+    const bufferCount = bufferToHotSetItems(state.buffer).length;
 
     const datalistHtml = `
       <datalist id="bc-bridge-hot-cat-list">
@@ -2452,9 +2473,12 @@
             <input type="text" class="bc-bridge-sub-input" id="bc-bridge-hot-s-name" placeholder="Komplekta nosaukums" value="${escapeHtml(draft.name)}" required>
             <input type="text" class="bc-bridge-sub-input" id="bc-bridge-hot-s-cat" list="bc-bridge-hot-cat-list" placeholder="Kategorija" value="${escapeHtml(draft.category || "Komplekti")}" style="width: 120px !important; flex-shrink: 0 !important;">
           </div>
-          ${rowsHtml}
-          <div class="bc-bridge-hot-form-row" style="justify-content: space-between !important;">
-            <button type="button" class="bc-bridge-hot-btn" id="bc-bridge-hot-s-add-row">+ Pievienot rindu</button>
+          <div class="bc-bridge-hot-set-rows">${rowsHtml}</div>
+          <div class="bc-bridge-hot-form-row" style="justify-content: space-between !important; flex-wrap: wrap !important;">
+            <div class="bc-bridge-hot-mini-btns">
+              <button type="button" class="bc-bridge-hot-btn" id="bc-bridge-hot-s-add-row">+ Pievienot rindu</button>
+              <button type="button" class="bc-bridge-hot-btn" id="bc-bridge-hot-s-fill-buffer" ${bufferCount === 0 ? "disabled" : ""} title="Ielādēt pašreizējā bufera pozīcijas formā">+ No bufera (${bufferCount})</button>
+            </div>
             <div class="bc-bridge-hot-mini-btns">
               <button type="button" class="bc-bridge-hot-btn" id="bc-bridge-hot-s-cancel">Atcelt</button>
               <button type="submit" class="bc-bridge-hot-btn bc-bridge-hot-btn-primary">Saglabāt komplektu</button>
@@ -2507,6 +2531,7 @@
           <button type="button" class="bc-bridge-hot-btn" id="bc-bridge-hot-export">Eksportēt JSON</button>
           <button type="button" class="bc-bridge-hot-btn" id="bc-bridge-hot-import-toggle">Importēt JSON</button>
         </div>
+        <button type="button" class="bc-bridge-hot-btn bc-bridge-hot-buffer-btn" id="bc-bridge-hot-from-buffer" ${bufferCount === 0 ? "disabled" : ""} title="Saglabāt visas pašreizējā bufera pozīcijas kā jaunu komplektu">+ Saglabāt buferi kā komplektu (${bufferCount} poz.)</button>
 
         ${itemFormHtml}
         ${setFormHtml}
@@ -2573,6 +2598,76 @@
       state.hotUI.showItemForm = false;
       state.hotUI.showImportPanel = false;
       renderHotDrawer(sub);
+    });
+
+    document.getElementById("bc-bridge-hot-from-buffer")?.addEventListener("click", () => {
+      const bufItems = bufferToHotSetItems(state.buffer);
+      if (bufItems.length === 0) {
+        showToast("Buferis ir tukšs! Vispirms pievienojiet preces buferim.", "warn");
+        return;
+      }
+      state.hotUI.showSetForm = true;
+      state.hotUI.editingSetId = null;
+      state.hotUI.showItemForm = false;
+      state.hotUI.showImportPanel = false;
+      state.hotUI.setDraft = {
+        name: "",
+        category: "Komplekti",
+        items: bufItems
+      };
+      renderHotDrawer(sub);
+      document.getElementById("bc-bridge-hot-s-name")?.focus();
+    });
+
+    document.getElementById("bc-bridge-hot-s-fill-buffer")?.addEventListener("click", () => {
+      syncSetDraftFromDom();
+      const bufItems = bufferToHotSetItems(state.buffer);
+      if (bufItems.length === 0) {
+        showToast("Buferis ir tukšs!", "warn");
+        return;
+      }
+      const draft = state.hotUI.setDraft || { name: "", category: "Komplekti", items: [] };
+      const existing = (draft.items || []).filter((r) => cleanArticleCode(r.code || "") !== "");
+
+      let mergedItems;
+      if (existing.length === 0) {
+        mergedItems = bufItems.map((r) => ({
+          code: r.code,
+          name: r.name || "",
+          qty: Math.round((parseFloat(r.qty) || 1) * 100) / 100
+        }));
+      } else {
+        mergedItems = existing.map((r) => ({
+          code: cleanArticleCode(r.code),
+          name: r.name || "",
+          qty: Math.round((parseFloat(r.qty) || 1) * 100) / 100
+        }));
+        const indexByCode = new Map();
+        mergedItems.forEach((r, i) => {
+          const key = cleanArticleCode(r.code).toUpperCase();
+          if (!indexByCode.has(key)) indexByCode.set(key, i);
+        });
+        bufItems.forEach((bufRow) => {
+          const key = cleanArticleCode(bufRow.code).toUpperCase();
+          const bufQty = parseFloat(bufRow.qty) || 1;
+          if (indexByCode.has(key)) {
+            const idx = indexByCode.get(key);
+            mergedItems[idx].qty = Math.round(((mergedItems[idx].qty || 0) + bufQty) * 100) / 100;
+            if (!mergedItems[idx].name && bufRow.name) mergedItems[idx].name = bufRow.name;
+          } else {
+            indexByCode.set(key, mergedItems.length);
+            mergedItems.push({
+              code: bufRow.code,
+              name: bufRow.name || "",
+              qty: Math.round(bufQty * 100) / 100
+            });
+          }
+        });
+      }
+
+      state.hotUI.setDraft = { ...draft, items: mergedItems };
+      renderHotDrawer(sub);
+      showToast(`Ielādētas ${bufItems.length} pozīcijas no bufera.`, "info");
     });
 
     document.getElementById("bc-bridge-hot-export")?.addEventListener("click", () => {

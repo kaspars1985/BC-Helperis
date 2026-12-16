@@ -336,6 +336,36 @@
     return out;
   }
 
+  function bufferToHotSetItems(buffer) {
+    if (!Array.isArray(buffer)) return [];
+
+    const result = [];
+    const indexByCode = new Map();
+
+    for (const row of buffer) {
+      const code = (cleanArticleCode(row && row.code) || "").toUpperCase();
+      if (!code) continue;
+
+      const qty = parsePositiveNumber(row && row.qty);
+      if (qty == null || !(qty > 0)) continue;
+
+      const name = row && typeof row.name === "string" ? row.name.trim() : String((row && row.name) || "").trim();
+
+      const existingIdx = indexByCode.get(code);
+      if (existingIdx === undefined) {
+        indexByCode.set(code, result.length);
+        result.push({ code, name, qty });
+        continue;
+      }
+
+      const existing = result[existingIdx];
+      existing.qty = Math.round((existing.qty + qty) * 100) / 100;
+      if (!existing.name && name) existing.name = name;
+    }
+
+    return result;
+  }
+
   function normalizeHotState(state, options = {}) {
     const st = state && typeof state === "object" ? state : {};
     const nowIso = options.nowIso || new Date().toISOString();
@@ -745,6 +775,7 @@
     utf8ByteLength,
     normalizeHotItem,
     normalizeHotSet,
+    bufferToHotSetItems,
     normalizeHotState,
     packHotSyncData,
     unpackHotSyncData,
