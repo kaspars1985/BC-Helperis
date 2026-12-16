@@ -33,9 +33,10 @@
   // Application Constants & State
   // --------------------------------------------------------------------------
   const GITHUB_REPO = "kaspars1985/BC-Helperis";
-  const CURRENT_VERSION = (chrome.runtime && chrome.runtime.getManifest) ? chrome.runtime.getManifest().version : "2.0.0";
+  const CURRENT_VERSION = (chrome.runtime && chrome.runtime.getManifest) ? chrome.runtime.getManifest().version : "2.0.1";
 
   const VERSION_CHANGELOG = {
+    "2.0.1": "Karsto artikulu UI uzlabojumi: pielāgotie komplekti pēc noklusējuma sakļauti (atverami ar klikšķi), 4 rīkjoslas pogas vienā rindā un kategoriju pogas vienotā stilā.",
     "2.0.0": "Jaunas sānu cilnes Tandembox, Merivobox, Legrabox gatavo atvilktņu konfiguratoram (801 eamf.lv verificēti komplekti + ORGA-LINE ar 65/70 kg vadotņu pārslēgu un automātisku izvēršanu BC sastāvdaļās) un Karstie artikuli ar pielāgotiem komplektiem, sinhronizāciju un JSON eksportu/importu.",
     "1.4.0": "100% uzticama soļu noteikšana tieši no eamf.lv kartītes elementiem (.qty-tooltip-step-value un lauka vērtība); automātisks 2-daļu un 3-daļu slīpais pogu izkārtojums akriliem, LKSP, MDF un visām kataloga precēm.",
     "1.3.4": "Pievienots 0,25 solis MDF, HDF, finierētam MDF (87.77) un finierētām kokskaidu plātnēm (87.73), kā arī 0,5 solis Shinnoki plātnēm (87.S1).",
@@ -108,7 +109,8 @@
       editingSetId: null,
       setDraft: null,
       showImportPanel: false,
-      importText: ""
+      importText: "",
+      expandedSetIds: {}
     }
   };
 
@@ -2308,14 +2310,10 @@
 
     const setsHtml = sets.length
       ? sets
-          .map(
-            (s) => `
-              <div class="bc-bridge-hot-card" data-hot-set-id="${escapeHtml(s.id)}">
-                <div class="bc-bridge-hot-card-top">
-                  <strong style="font-size: 12.5px !important; color: #0f172a !important;">${escapeHtml(s.name)}</strong>
-                  <span class="bc-bridge-hot-cat-tag">${escapeHtml(s.category)} · ${escapeHtml(s.items.length)} poz.</span>
-                </div>
-                <div class="bc-bridge-preview-list">
+          .map((s) => {
+            const isExpanded = !!(state.hotUI.expandedSetIds && state.hotUI.expandedSetIds[s.id]);
+            const previewHtml = isExpanded
+              ? `<div class="bc-bridge-preview-list">
                   ${s.items
                     .map(
                       (row) => `
@@ -2327,7 +2325,19 @@
                       `
                     )
                     .join("")}
+                </div>`
+              : "";
+
+            return `
+              <div class="bc-bridge-hot-card" data-hot-set-id="${escapeHtml(s.id)}">
+                <div class="bc-bridge-hot-card-top bc-bridge-hot-set-toggle" data-hot-action="toggle-set" data-id="${escapeHtml(s.id)}" role="button" tabindex="0" aria-expanded="${isExpanded ? "true" : "false"}" title="${isExpanded ? "Sakļaut artikulus" : "Parādīt artikulus"}">
+                  <span class="bc-bridge-hot-set-title-wrap">
+                    <span class="bc-bridge-hot-set-chevron">${isExpanded ? "▾" : "▸"}</span>
+                    <strong style="font-size: 12.5px !important; color: #0f172a !important;">${escapeHtml(s.name)}</strong>
+                  </span>
+                  <span class="bc-bridge-hot-cat-tag">${escapeHtml(s.category)} · ${escapeHtml(s.items.length)} poz.</span>
                 </div>
+                ${previewHtml}
                 <div class="bc-bridge-hot-card-actions">
                   <button type="button" class="bc-bridge-search-pick-btn" data-hot-action="add-set" data-id="${escapeHtml(s.id)}">+ Visu komplektu BC</button>
                   <div class="bc-bridge-hot-mini-btns">
@@ -2336,8 +2346,8 @@
                   </div>
                 </div>
               </div>
-            `
-          )
+            `;
+          })
           .join("")
       : `<div class="bc-bridge-hot-empty">Nav pielāgoto komplektu${cat !== "Visi" || q ? " šim filtram" : ""}.</div>`;
 
@@ -2791,6 +2801,17 @@
         const action = btn.dataset.hotAction;
         const id = btn.dataset.id;
 
+        if (action === "toggle-set") {
+          if (!state.hotUI.expandedSetIds) state.hotUI.expandedSetIds = {};
+          if (state.hotUI.expandedSetIds[id]) {
+            delete state.hotUI.expandedSetIds[id];
+          } else {
+            state.hotUI.expandedSetIds[id] = true;
+          }
+          listContainer.innerHTML = buildHotListsHtml();
+          return;
+        }
+
         if (action === "add-item") {
           const it = (state.hot.items || []).find((i) => i.id === id);
           if (it) addItemToBuffer(it.code, it.name || it.code, it.defaultQty, "");
@@ -2837,9 +2858,25 @@
         if (action === "del-set") {
           const nextSets = (state.hot.sets || []).filter((x) => x.id !== id);
           await saveHotStorage({ items: state.hot.items, sets: nextSets });
+          if (state.hotUI.expandedSetIds) delete state.hotUI.expandedSetIds[id];
           renderHotDrawer(sub);
           showToast("Komplekts dzēsts.", "info");
         }
+      });
+
+      listContainer.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const target = e.target.closest('[data-hot-action="toggle-set"]');
+        if (!target) return;
+        e.preventDefault();
+        const id = target.dataset.id;
+        if (!state.hotUI.expandedSetIds) state.hotUI.expandedSetIds = {};
+        if (state.hotUI.expandedSetIds[id]) {
+          delete state.hotUI.expandedSetIds[id];
+        } else {
+          state.hotUI.expandedSetIds[id] = true;
+        }
+        listContainer.innerHTML = buildHotListsHtml();
       });
     }
   }
